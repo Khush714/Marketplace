@@ -35,6 +35,8 @@ jobs:
       # security suite FAILS instead of skipping (see tests/security/harness.ts).
       # CI is set by GitHub Actions too, so this holds even if this line is lost.
       REQUIRE_SECURITY_TESTS: "1"
+      # Next build imports server modules that require the database URL.
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
 
     steps:
       - uses: actions/checkout@v4
