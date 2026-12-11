@@ -88,7 +88,7 @@ const CODE_PATTERN = /^[A-Z0-9_-]{3,40}$/;
  * its WHERE clause therefore cannot turn one kitchen's promotion into another
  * kitchen's promotion.
  */
-export function offersForRestaurant<T extends { offer: { restaurantId: number } }>(
+export function offersForRestaurant<T extends { offer: { restaurantId: number | null } }>(
   rows: readonly T[],
   restaurantId: number,
 ): T[] {

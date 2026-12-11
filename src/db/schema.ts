@@ -8,11 +8,13 @@ import { sql } from "drizzle-orm";
 import {
   bigint,
   boolean,
+  doublePrecision,
   foreignKey,
   index,
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   real,
   serial,
   text,
@@ -511,6 +513,11 @@ export const customerAccounts = pgTable(
     status: text("status").notNull().default("active"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true }),
+    /** Explicit opt-in for transactional order/status emails; verified email only. */
+    emailUpdatesOptIn: boolean("email_updates_opt_in").notNull().default(false),
+    emailUpdatesOptedAt: timestamp("email_updates_opted_at", { withTimezone: true }),
+    /** Stable Google subject id ("sub"); NULL for phone/email-only accounts. */
   },
   (t) => [
     uniqueIndex("customer_accounts_phone_e164_idx").on(t.phoneE164),
@@ -529,7 +536,7 @@ export const customerAuthChallenges = pgTable(
   "customer_auth_challenges",
   {
     id: serial("id").primaryKey(),
-    phoneE164: text("phone_e164").notNull(),
+    phoneE164: text("phone_e164"),
     purpose: text("purpose").notNull().default("login"),
     codeHash: text("code_hash").notNull(),
     attemptCount: integer("attempt_count").notNull().default(0),
@@ -537,8 +544,12 @@ export const customerAuthChallenges = pgTable(
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     consumedAt: timestamp("consumed_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    email: text("email"),
+    /** Delivery channel; keeps a phone and an email challenge from being confused. */
+    channel: text("channel").notNull().default("phone"),
   },
   (t) => [
+    index("customer_auth_challenges_email_purpose_expires_idx").on(t.email, t.purpose, t.expiresAt),
     index("customer_auth_challenges_phone_purpose_expires_idx").on(t.phoneE164, t.purpose, t.expiresAt),
     index("customer_auth_challenges_expires_at_idx").on(t.expiresAt),
   ],
@@ -587,6 +598,8 @@ export const customerAddresses = pgTable(
     isDefault: boolean("is_default").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    latitude: doublePrecision("latitude"),
+    longitude: doublePrecision("longitude"),
   },
   (t) => [index("customer_addresses_account_id_idx").on(t.accountId)],
 );
@@ -633,6 +646,68 @@ export const customerCarts = pgTable(
 );
 
 export type CustomerCartRow = typeof customerCarts.$inferSelect;
+
+export const loyaltyPrograms = pgTable(
+  "loyalty_programs",
+  {
+    restaurantId: integer("restaurant_id")
+      .primaryKey()
+      .references(() => restaurants.id, { onDelete: "cascade" }),
+    enabled: boolean("enabled").notNull().default(true),
+    earnCentsPerPoint: integer("earn_cents_per_point").notNull().default(10_000),
+    redeemCentsPerPoint: integer("redeem_cents_per_point").notNull().default(100),
+    minRedeemPoints: integer("min_redeem_points").notNull().default(10),
+    maxRedeemCents: integer("max_redeem_cents").notNull().default(20_000),
+    maxRedeemPercent: integer("max_redeem_percent").notNull().default(50),
+    maxEarnPerOrder: integer("max_earn_per_order").notNull().default(200),
+    dailyEarnCap: integer("daily_earn_cap").notNull().default(1_000),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+);
+
+export const loyaltyMembers = pgTable(
+  "loyalty_members",
+  {
+    restaurantId: integer("restaurant_id")
+      .notNull()
+      .references(() => restaurants.id, { onDelete: "cascade" }),
+    inboxHash: text("inbox_hash").notNull(),
+    balancePoints: integer("balance_points").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.restaurantId, t.inboxHash] })],
+);
+
+export const loyaltyLedger = pgTable(
+  "loyalty_ledger",
+  {
+    id: serial("id").primaryKey(),
+    restaurantId: integer("restaurant_id")
+      .notNull()
+      .references(() => restaurants.id, { onDelete: "cascade" }),
+    inboxHash: text("inbox_hash").notNull(),
+    orderId: integer("order_id")
+      .notNull()
+      .references(() => orders.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    points: integer("points").notNull(),
+    balanceAfter: integer("balance_after").notNull(),
+    dedupeKey: text("dedupe_key").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("loyalty_ledger_dedupe_unique").on(t.restaurantId, t.dedupeKey),
+    index("loyalty_ledger_member_created_idx").on(t.restaurantId, t.inboxHash, t.createdAt),
+    index("loyalty_ledger_order_idx").on(t.orderId),
+  ],
+);
+
+export type LoyaltyProgramRow = typeof loyaltyPrograms.$inferSelect;
+
+export type LoyaltyMemberRow = typeof loyaltyMembers.$inferSelect;
+
+export type LoyaltyLedgerRow = typeof loyaltyLedger.$inferSelect;
 
 export const orders = pgTable(
   "orders",
@@ -780,8 +855,39 @@ export const orders = pgTable(
       .array()
       .notNull()
       .default(sql`'{}'::integer[]`),
+    customerEmail: text("customer_email"),
+    /** True only when the signed-in account opted into email order updates. */
+    emailUpdatesOptIn: boolean("email_updates_opt_in").notNull().default(false),
+    deliveryBookingReference: text("delivery_booking_reference"),
+    deliveryRecordedAt: timestamp("delivery_recorded_at", { withTimezone: true }),
+    deliveryPickupConfirmedAt: timestamp("delivery_pickup_confirmed_at", { withTimezone: true }),
+    deliveryDeliveredAt: timestamp("delivery_delivered_at", { withTimezone: true }),
+    deliveryOtp: text("delivery_otp"),
+    deliveryOtpExpiresAt: timestamp("delivery_otp_expires_at", { withTimezone: true }),
+    /**
+     * Referral attribution only. The FK to `referral_invites` is declared in the
+     * migration so the orders table can stay independent of the referral tables.
+     * Never a discount by itself: rewards are issued only after completion.
+     */
+    deliveryLatitude: doublePrecision("delivery_latitude"),
+    deliveryLongitude: doublePrecision("delivery_longitude"),
+    loyaltyPointsSpent: integer("loyalty_points_spent").notNull().default(0),
+    /** Paise discounted by those points, applied after the offer and before fees. */
+    loyaltyDiscountCents: integer("loyalty_discount_cents").notNull().default(0),
+    /** Points credited after verified completion; zero until the order completes. */
+    loyaltyPointsEarned: integer("loyalty_points_earned").notNull().default(0),
+    /**
+     * Client-supplied idempotency key: the first order carrying a given key
+     * wins; retries return the same order instead of creating a duplicate.
+     */
+    referralInviteId: uuid("referral_invite_id"),
+    /** Separate Marketplace ↔ Merchant App lifecycle; never reuse POS integrationStatus. */
+    riderManaged: boolean("rider_managed").notNull().default(false),
+    riderDeliveryTaskId: text("rider_delivery_task_id"),
+    riderManagedAt: timestamp("rider_managed_at", { withTimezone: true }),
   },
   (t) => [
+    index("orders_restaurant_referral_idx").on(t.restaurantId, t.referralInviteId),
     index("orders_phone_idx").on(t.phone),
     // Phase 10 (10.3): restaurant-scoped recency. The composite's leading
     // column serves plain "orders for this restaurant" lookups (the FK
@@ -806,6 +912,32 @@ export const orders = pgTable(
     uniqueIndex("orders_tracking_token_hash_unique").on(t.trackingTokenHash),
   ],
 );
+
+export const customerEmailNotifications = pgTable(
+  "customer_email_notifications",
+  {
+    id: serial("id").primaryKey(),
+    orderId: integer("order_id")
+      .notNull()
+      .references(() => orders.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    /** Stable per-order/state key so replayed webhooks cannot send twice. */
+    dedupeKey: text("dedupe_key").notNull(),
+    /** SHA-256 of the normalized email, never the address itself. */
+    recipientHash: text("recipient_hash").notNull(),
+    providerMessageId: text("provider_message_id"),
+    status: text("status").notNull().default("sent"),
+    /** Coarse non-secret failure class for ops; never provider error text. */
+    errorClass: text("error_class"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("customer_email_notifications_order_dedupe_unique").on(t.orderId, t.dedupeKey),
+    index("customer_email_notifications_order_id_idx").on(t.orderId),
+  ],
+);
+
+export type CustomerEmailNotificationRow = typeof customerEmailNotifications.$inferSelect;
 
 /**
  * Uploaded images live as private database bytes and are served through
@@ -1258,11 +1390,16 @@ export const merchantOrderEvents = pgTable(
     fromStatus: text("from_status").notNull(),
     toStatus: text("to_status").notNull(),
     reason: text("reason").notNull().default(""),
+    action: text("action"),
+    idempotencyKey: text("idempotency_key"),
+    reference: text("reference"),
+    occurredAt: timestamp("occurred_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     index("merchant_order_events_order_idx").on(t.orderId),
     index("merchant_order_events_restaurant_idx").on(t.restaurantId),
+    uniqueIndex("merchant_order_events_restaurant_idem_idx").on(t.restaurantId, t.orderId, t.idempotencyKey),
   ],
 );
 
@@ -1489,7 +1626,7 @@ export const merchantOffers = pgTable(
   "merchant_offers",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    restaurantId: integer("restaurant_id").notNull().references(() => restaurants.id, { onDelete: "cascade" }),
+    restaurantId: integer("restaurant_id").references(() => restaurants.id, { onDelete: "cascade" }),
     code: text("code").notNull(),
     title: text("title").notNull(),
     description: text("description").notNull().default(""),
@@ -1504,12 +1641,108 @@ export const merchantOffers = pgTable(
     archived: boolean("archived").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    scope: text("scope", { enum: ["restaurant", "global"] }).notNull().default("restaurant"),
   },
   (t) => [
+    uniqueIndex("merchant_offers_global_code_idx").on(t.code).where(sql`scope = 'global'`),
     uniqueIndex("merchant_offers_restaurant_code_idx").on(t.restaurantId, t.code),
     index("merchant_offers_restaurant_active_idx").on(t.restaurantId, t.active, t.archived),
   ],
 );
+
+export const referralInvites = pgTable(
+  "referral_invites",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    restaurantId: integer("restaurant_id").references(() => restaurants.id, { onDelete: "cascade" }),
+    restaurantSlug: text("restaurant_slug"),
+    scope: text("scope", { enum: ["restaurant", "global"] }).notNull().default("restaurant"),
+    codeHash: text("code_hash").notNull(),
+    inviterInboxHash: text("inviter_inbox_hash").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("referral_invites_code_hash_idx").on(t.codeHash),
+    uniqueIndex("referral_invites_active_inviter_idx")
+      .on(t.restaurantId, t.inviterInboxHash)
+      .where(sql`revoked_at is null`),
+    uniqueIndex("referral_invites_global_active_inviter_idx")
+      .on(t.inviterInboxHash)
+      .where(sql`revoked_at is null and scope = 'global'`),
+    index("referral_invites_restaurant_created_idx").on(t.restaurantId, t.createdAt),
+  ],
+);
+
+export const referralConversions = pgTable(
+  "referral_conversions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    restaurantId: integer("restaurant_id")
+      .notNull()
+      .references(() => restaurants.id, { onDelete: "cascade" }),
+    inviteId: uuid("invite_id")
+      .notNull()
+      .references(() => referralInvites.id, { onDelete: "cascade" }),
+    orderId: integer("order_id")
+      .notNull()
+      .references(() => orders.id, { onDelete: "cascade" }),
+    scope: text("scope", { enum: ["restaurant", "global"] }).notNull().default("restaurant"),
+    inviterInboxHash: text("inviter_inbox_hash").notNull(),
+    referredInboxHash: text("referred_inbox_hash").notNull(),
+    status: text("status").notNull().default("pending"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("referral_conversions_order_idx").on(t.orderId),
+    uniqueIndex("referral_conversions_friend_active_idx")
+      .on(t.restaurantId, t.referredInboxHash)
+      .where(sql`status <> 'void'`),
+    uniqueIndex("referral_conversions_global_friend_active_idx")
+      .on(t.referredInboxHash)
+      .where(sql`status <> 'void' and scope = 'global'`),
+    index("referral_conversions_restaurant_status_idx").on(t.restaurantId, t.status, t.createdAt),
+    index("referral_conversions_invite_idx").on(t.inviteId),
+  ],
+);
+
+export const referralRewards = pgTable(
+  "referral_rewards",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    restaurantId: integer("restaurant_id").references(() => restaurants.id, { onDelete: "cascade" }),
+    scope: text("scope", { enum: ["restaurant", "global"] }).notNull().default("restaurant"),
+    conversionId: uuid("conversion_id")
+      .notNull()
+      .references(() => referralConversions.id, { onDelete: "cascade" }),
+    offerId: uuid("offer_id")
+      .notNull()
+      .references(() => merchantOffers.id, { onDelete: "cascade" }),
+    inviterInboxHash: text("inviter_inbox_hash").notNull(),
+    code: text("code").notNull(),
+    amountCents: integer("amount_cents").notNull(),
+    minOrderCents: integer("min_order_cents").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    status: text("status").notNull().default("active"),
+    redeemedOrderId: integer("redeemed_order_id").references(() => orders.id, { onDelete: "set null" }),
+    redeemedAt: timestamp("redeemed_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("referral_rewards_conversion_idx").on(t.conversionId),
+    uniqueIndex("referral_rewards_offer_idx").on(t.offerId),
+    index("referral_rewards_inbox_created_idx").on(t.inviterInboxHash, t.createdAt),
+    index("referral_rewards_restaurant_status_idx").on(t.restaurantId, t.status),
+  ],
+);
+
+export type ReferralInviteRow = typeof referralInvites.$inferSelect;
+
+export type ReferralConversionRow = typeof referralConversions.$inferSelect;
+
+export type ReferralRewardRow = typeof referralRewards.$inferSelect;
 export type MerchantOfferRow = typeof merchantOffers.$inferSelect;
 
 export type MenuCategoryRow = typeof menuCategories.$inferSelect;
