@@ -35,6 +35,12 @@ export interface Address {
   longitude?: number | null;
 }
 
+export function resolveAddressSelection(savedId: string | null, addresses: Address[]): string | null {
+  return savedId && addresses.some((address) => address.id === savedId)
+    ? savedId
+    : addresses[0]?.id ?? null;
+}
+
 export type MapPoint = { latitude: number; longitude: number };
 
 /** The demo kitchens are in Bharuch, so the map opens on the first served area. */
@@ -43,7 +49,8 @@ export const DEFAULT_MAP_POINT: MapPoint = {
   longitude: DEFAULT_LOCALITY.lng,
 };
 
-const SELECTED_ADDRESS_STORAGE_KEY = "crave.delivery-address-selected.v1";
+export const SELECTED_ADDRESS_STORAGE_KEY = "crave.delivery-address-selected.v1";
+export const DELIVERY_ADDRESS_CHANGED_EVENT = "crave:delivery-address-changed";
 
 function clean(value: unknown, max: number): string {
   return typeof value === "string" ? value.trim().slice(0, max) : "";
@@ -160,5 +167,10 @@ export function persistSelectedAddressId(id: string | null): void {
     else window.localStorage.removeItem(SELECTED_ADDRESS_STORAGE_KEY);
   } catch {
     /* Private-mode storage failures must not break checkout. */
+  }
+  try {
+    window.dispatchEvent(new CustomEvent(DELIVERY_ADDRESS_CHANGED_EVENT, { detail: id }));
+  } catch {
+    /* An older browser without CustomEvent still has working localStorage. */
   }
 }
