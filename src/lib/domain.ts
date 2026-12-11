@@ -202,6 +202,14 @@ export interface BillBreakdown {
   deliveryFeeCents: number;
   platformFeeCents: number;
   totalCents: number;
+  // GST fields (added when restaurant is GST-registered)
+  taxableValueCents?: number;
+  cgstCents?: number;
+  sgstCents?: number;
+  igstCents?: number;
+  totalGstCents?: number;
+  gstRateBps?: number;
+  placeOfSupplyState?: string;
 }
 
 /**
@@ -235,6 +243,178 @@ export function billFor(
     platformFeeCents,
     totalCents: subtotalCents - discountCents + deliveryFeeCents + platformFeeCents,
   };
+}
+
+/**
+ * Calculate GST breakdown for a bill.
+ *
+ * @param bill - The base bill (subtotal, discount, deliveryFee, platformFee, total)
+ * @param tipCents - Tip amount in paise (added to taxable value)
+ * @param gstRateBps - GST rate in basis points (500 = 5%, 1800 = 18%)
+ * @param gstInclusive - Whether prices are GST-inclusive (true) or exclusive (false)
+ * @param restaurantStateCode - 2-char state code of restaurant (e.g., "24" for Gujarat)
+ * @param customerStateCode - 2-char state code of customer delivery address
+ * @returns BillBreakdown with GST fields populated
+ */
+export function calculateGst(
+  bill: BillBreakdown,
+  tipCents: number,
+  gstRateBps: number,
+  gstInclusive: boolean,
+  restaurantStateCode: string | undefined | null,
+  customerStateCode: string | undefined | null,
+): BillBreakdown {
+  if (!restaurantStateCode || gstRateBps === 0) {
+    // No GST if restaurant not registered or rate is 0
+    return {
+      ...bill,
+      taxableValueCents: bill.totalCents + tipCents,
+      cgstCents: 0,
+      sgstCents: 0,
+      igstCents: 0,
+      totalGstCents: 0,
+      gstRateBps,
+      placeOfSupplyState: restaurantStateCode ?? undefined,
+    };
+  }
+
+  const rate = gstRateBps / 10000; // e.g., 500 bps = 0.05 = 5%
+
+  // Taxable value = subtotal - discount + deliveryFee + platformFee + tip
+  // (all the amounts that constitute the consideration for the supply)
+  const taxableValueInclusive = bill.subtotalCents - bill.discountCents + bill.deliveryFeeCents + bill.platformFeeCents + tipCents;
+
+  let taxableValueCents: number;
+  let totalGstCents: number;
+
+  if (gstInclusive) {
+    // Prices include GST: taxableValue = inclusiveAmount / (1 + rate)
+    // GST = inclusiveAmount - taxableValue
+    taxableValueCents = Math.round(taxableValueInclusive / (1 + rate));
+    totalGstCents = taxableValueInclusive - taxableValueCents;
+  } else {
+    // Prices are GST-exclusive: taxableValue = sum of line amounts
+    // GST = taxableValue * rate
+    taxableValueCents = taxableValueInclusive;
+    totalGstCents = Math.round(taxableValueCents * rate);
+  }
+
+  // Determine intra-state (CGST+SGST) vs inter-state (IGST)
+  // Place of supply for restaurant services = location of restaurant (supplier)
+  // For B2C food delivery, typically intra-state
+  const isIntraState = restaurantStateCode === customerStateCode;
+
+  let cgstCents = 0;
+  let sgstCents = 0;
+  let igstCents = 0;
+
+  if (isIntraState) {
+    // Intra-state: CGST + SGST (split equally)
+    cgstCents = Math.round(totalGstCents / 2);
+    sgstCents = totalGstCents - cgstCents; // handle odd paise
+  } else {
+    // Inter-state: IGST
+    igstCents = totalGstCents;
+  }
+
+  return {
+    ...bill,
+    taxableValueCents,
+    cgstCents,
+    sgstCents,
+    igstCents,
+    totalGstCents,
+    gstRateBps,
+    placeOfSupplyState: restaurantStateCode,
+  };
+}
+
+/**
+ * Derive 2-char state code from 6-digit PIN code.
+ * Uses a minimal mapping for major states; extend as needed.
+ */
+export function stateCodeFromPincode(pincode: string): string | null {
+  if (!pincode || pincode.length !== 6) return null;
+  const prefix = pincode.slice(0, 2);
+  // First 2 digits of PIN broadly map to state (simplified)
+  const pinToState: Record<string, string> = {
+    "11": "07", // Delhi
+    "12": "06", // Haryana
+    "13": "06", // Haryana
+    "14": "03", // Punjab
+    "15": "03", // Punjab
+    "16": "04", // Chandigarh
+    "17": "02", // Himachal Pradesh
+    "18": "01", // Jammu & Kashmir
+    "19": "01", // Jammu & Kashmir / Ladakh
+    "20": "09", // Uttar Pradesh
+    "21": "09", // Uttar Pradesh
+    "22": "09", // Uttar Pradesh
+    "23": "09", // Uttar Pradesh
+    "24": "24", // Gujarat
+    "25": "08", // Rajasthan
+    "26": "08", // Rajasthan
+    "27": "27", // Maharashtra
+    "28": "27", // Maharashtra
+    "29": "29", // Karnataka
+    "30": "08", // Rajasthan
+    "31": "08", // Rajasthan
+    "32": "08", // Rajasthan
+    "33": "08", // Rajasthan
+    "34": "08", // Rajasthan
+    "35": "19", // West Bengal
+    "36": "24", // Gujarat
+    "37": "24", // Gujarat
+    "38": "24", // Gujarat
+    "39": "24", // Gujarat
+    "40": "27", // Maharashtra
+    "41": "27", // Maharashtra
+    "42": "27", // Maharashtra
+    "43": "27", // Maharashtra
+    "44": "27", // Maharashtra
+    "45": "23", // Madhya Pradesh
+    "46": "23", // Madhya Pradesh
+    "47": "23", // Madhya Pradesh
+    "48": "23", // Madhya Pradesh
+    "49": "22", // Chhattisgarh
+    "50": "36", // Telangana
+    "51": "28", // Andhra Pradesh
+    "52": "28", // Andhra Pradesh
+    "53": "28", // Andhra Pradesh
+    "54": "28", // Andhra Pradesh
+    "55": "28", // Andhra Pradesh
+    "56": "29", // Karnataka
+    "57": "29", // Karnataka
+    "58": "29", // Karnataka
+    "59": "29", // Karnataka
+    "60": "33", // Tamil Nadu
+    "61": "33", // Tamil Nadu
+    "62": "33", // Tamil Nadu
+    "63": "33", // Tamil Nadu
+    "64": "33", // Tamil Nadu
+    "65": "33", // Tamil Nadu
+    "66": "33", // Tamil Nadu
+    "67": "32", // Kerala
+    "68": "32", // Kerala
+    "69": "32", // Kerala
+    "70": "19", // West Bengal
+    "71": "19", // West Bengal
+    "72": "19", // West Bengal
+    "73": "19", // West Bengal
+    "74": "19", // West Bengal
+    "75": "21", // Odisha
+    "76": "21", // Odisha
+    "77": "21", // Odisha
+    "78": "18", // Assam
+    "79": "18", // Assam / North East
+    "80": "10", // Bihar
+    "81": "10", // Bihar
+    "82": "20", // Jharkhand
+    "83": "20", // Jharkhand
+    "84": "10", // Bihar
+    "85": "10", // Bihar
+  };
+  return pinToState[prefix] ?? null;
 }
 
 export const CUISINES = [

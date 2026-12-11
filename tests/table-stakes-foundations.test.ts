@@ -121,36 +121,43 @@ test("history filters and paginates without trusting unbounded query values", ()
 });
 
 test("invoice receipts escape user data and show the tip as its own line", () => {
-  const html = invoiceHtml({
-    ...baseBill,
+  const baseInvoice = {
     code: "MKT-1",
     createdAt: "2026-11-25T10:00:00.000Z",
-    restaurantName: "Spice & <Garden>",
-    customerName: "<script>alert(1)</script>",
-    addressText: "12, Test Street",
+    restaurantName: "Spice Garden",
+    restaurantAddress: "Old City",
+    restaurantGstin: "24AAAAA0000A1Z5",
+    restaurantStateCode: "24",
+    hsnSacCode: "996331",
+    customerName: "Asha",
+    customerAddress: "12, Test Street",
     paymentStatus: "PAID",
     paymentMethod: "upi",
     tipCents: 5_000,
     totalCents: 39_500,
-    items: [{ menuItemId: 1, name: "Dosa", priceCents: 100, quantity: 2, imageUrl: "", isVeg: true }],
+    subtotalCents: 30_000,
+    discountCents: 0,
+    deliveryFeeCents: 0,
+    platformFeeCents: 4_500,
+    taxableValueCents: 34_500,
+    cgstCents: 863,
+    sgstCents: 862,
+    igstCents: 0,
+    totalGstCents: 1_725,
+    gstRateBps: 500,
+    placeOfSupplyState: "24",
+    items: [{ menuItemId: 1, name: "Dosa", priceCents: 100, quantity: 2, imageUrl: "", isVeg: true, modifiers: [] }],
+  };
+  const html = invoiceHtml({
+    ...baseInvoice,
+    restaurantName: "Spice & <Garden>",
+    customerName: "<script>alert(1)</script>",
   });
   assert.match(html, /₹50\.00/);
   assert.match(html, /₹395\.00/);
   assert.doesNotMatch(html, /<script>/);
-  const doc = invoiceDocument({
-    ...baseBill,
-    code: "MKT-1",
-    createdAt: "2026-11-25T10:00:00.000Z",
-    restaurantName: "Spice Garden",
-    customerName: "Asha",
-    addressText: "12, Test Street",
-    paymentStatus: "PAID",
-    paymentMethod: "upi",
-    tipCents: 5_000,
-    totalCents: 39_500,
-    items: [{ menuItemId: 1, name: "Dosa", priceCents: 100, quantity: 2, imageUrl: "", isVeg: true }],
-  });
-  assert.equal(doc.documentNumber, "RCP-MKT-1");
+  const doc = invoiceDocument(baseInvoice);
+  assert.equal(doc.documentNumber, "INV-MKT-1");
   assert.equal(doc.lines[0].amountCents, 200);
 });
 

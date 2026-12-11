@@ -50,6 +50,10 @@ export function buildPosOrderPayload(
 
   const paidOnline = isOnlinePaymentMethod(order.paymentMethod);
 
+  // GST data for POS reconciliation
+  const isIntraState = order.cgstCents > 0 || order.sgstCents > 0;
+  const gstRatePercent = (order.gstRateBps || 500) / 100; // default 5%
+
   return {
     event: "order.created",
     order: {
@@ -69,6 +73,19 @@ export function buildPosOrderPayload(
       // PAID → POS records amount_paid = total, balance_due = 0
       // COD  → POS records amount_paid = 0,   balance_due = total
       payment_status: paidOnline ? "PAID" : "COD",
+      // GST breakdown for POS tax compliance
+      gst: {
+        taxable_value: round2((order.taxableValueCents || order.totalCents) / 100),
+        cgst: round2((order.cgstCents || 0) / 100),
+        sgst: round2((order.sgstCents || 0) / 100),
+        igst: round2((order.igstCents || 0) / 100),
+        total_gst: round2((order.totalGstCents || 0) / 100),
+        rate: gstRatePercent,
+        place_of_supply: order.placeOfSupplyState || "—",
+        hsn_sac: order.hsnSacCode || "996331",
+        restaurant_gstin: order.restaurantGstin || null,
+        type: isIntraState ? "intra_state" : "inter_state",
+      },
       // Phase 7 — branch/outlet routing hints. Only present feature-flagged with
       // the ACTIVE record's own values; a legacy integration (no outlet) omits
       // them so the POS keeps resolving the restaurant-level row. The POS
