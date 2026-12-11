@@ -37,7 +37,9 @@
 import { mapPoint, type MapPoint } from "./delivery-address";
 import { parseScheduledFor, parseTipCents } from "./checkout-extras-core";
 import { isInboxToken } from "./customer-notification-copy";
+import { parseLoyaltyPoints } from "./loyalty-core";
 import { parseOfferCode } from "./merchant-offer";
+import { isReferralCode, normalizeReferralCode } from "./referral-core";
 
 /** Largest quantity one cart line may request. */
 export const MAX_ITEM_QUANTITY = 99;
@@ -77,6 +79,7 @@ export type OrderInputErrorCode =
   | "PAYMENT_METHOD_NOT_ALLOWED"
   | "TERMS_NOT_ACCEPTED"
   | "INVALID_PROMO_CODE"
+  | "INVALID_LOYALTY_POINTS"
   | "INVALID_TIP"
   | "INVALID_SCHEDULE";
 
@@ -112,6 +115,11 @@ export interface CheckoutRequest {
    * the client. If both are present the code wins and the legacy flag is ignored.
    */
   promoCode?: string;
+  /**
+   * Browser-held invite code from a shared link. A malformed value is dropped;
+   * a well-formed one is resolved server-side and never names a reward itself.
+   */
+  referralCode?: string;
   /** Absent when the client sent no usable label — the row keeps its "Home" default. */
   addressLabel?: string;
   addressText: string;
@@ -120,6 +128,8 @@ export interface CheckoutRequest {
   phone: string;
   paymentMethod: CheckoutPaymentMethod;
   instructions?: string;
+  /** Explicit opt-in for transactional email updates on this order. */
+  emailUpdatesOptIn?: boolean;
   clientRequestId?: string;
   outletId?: string;
   /**
@@ -129,6 +139,11 @@ export interface CheckoutRequest {
    * best-effort and must not stop a valid order.
    */
   inboxToken?: string;
+  /**
+   * Whole points the customer asked to redeem against THIS restaurant's wallet.
+   * A selection only: balance, caps and paise value are recomputed server-side.
+   */
+  loyaltyPoints?: number;
   /** Selected delivery locality key; rechecked against the restaurant's served locality before the write. */
   localityKey?: string;
   /**
@@ -300,6 +315,25 @@ export function validateCheckout(raw: unknown): CheckoutResult {
       : undefined;
   // Best-effort: a bad token only disables this order's inbox, it never fails checkout.
   const inboxToken = isInboxToken(body.inboxToken) ? body.inboxToken.slice(0, 128) : undefined;
+  // Rewards need a wallet key. A malformed point count is refused (unlike the
+  // inbox token, which only disables notifications); points without a usable
+  // token are refused too so a crafted request cannot spend another device's
+  // wallet by naming an account or an id.
+  const loyaltyPoints = parseLoyaltyPoints(body.loyaltyPoints);
+  if (loyaltyPoints === null) {
+    return {
+      ok: false,
+      error: "Enter a valid number of reward points",
+      code: "INVALID_LOYALTY_POINTS",
+    };
+  }
+  if (loyaltyPoints > 0 && !inboxToken) {
+    return {
+      ok: false,
+      error: "Sign in and allow notifications to use reward points",
+      code: "INVALID_LOYALTY_POINTS",
+    };
+  }
   const outletId =
     typeof body.outletId === "string" && body.outletId.trim()
       ? body.outletId.trim().slice(0, 64)
@@ -311,6 +345,12 @@ export function validateCheckout(raw: unknown): CheckoutResult {
   // A malformed pin is dropped, never rejected: the address text and locality
   // claim still go through their existing checks.
   const deliveryLocation = mapPoint(body.deliveryLocation);
+
+  // Delivery pincode for GST place-of-supply determination. Optional; best-effort.
+  const deliveryPincode =
+    typeof body.deliveryPincode === "string" && /^\d{6}$/.test(body.deliveryPincode.trim())
+      ? body.deliveryPincode.trim()
+      : undefined;
 
   // A code is a *selection*, not a price assertion. Reject malformed input here
   // so no half-formed string ever reaches the database lookup; existence,
@@ -326,6 +366,12 @@ export function validateCheckout(raw: unknown): CheckoutResult {
     };
   }
 
+  // Referral attribution is best-effort like the inbox token: a malformed code
+  // is dropped, never used to fail an otherwise valid order. Eligibility is
+  // decided later from the hashed row, not from this browser-held claim.
+  const referralClaim = normalizeReferralCode(body.referralCode);
+  const referralCode = isReferralCode(referralClaim) ? referralClaim : "";
+
   const tip = parseTipCents(body.tipCents);
   if (!tip.ok) return { ok: false, error: tip.error, code: "INVALID_TIP" };
   const schedule = parseScheduledFor(body.scheduledFor);
@@ -340,17 +386,21 @@ export function validateCheckout(raw: unknown): CheckoutResult {
       // is treated as no selection — never as a discount the client invented.
       ...(body.applyOffer === true ? { applyOffer: true } : {}),
       ...(promoCode ? { promoCode } : {}),
+      ...(referralCode ? { referralCode } : {}),
       ...(addressLabel !== undefined ? { addressLabel } : {}),
       addressText,
       customerName,
       phone: digits.slice(-10),
       paymentMethod,
       ...(instructions !== undefined ? { instructions } : {}),
+      ...(body.emailUpdatesOptIn === true ? { emailUpdatesOptIn: true } : {}),
       ...(clientRequestId !== undefined ? { clientRequestId } : {}),
       ...(inboxToken !== undefined ? { inboxToken } : {}),
+      ...(loyaltyPoints > 0 ? { loyaltyPoints } : {}),
       ...(outletId !== undefined ? { outletId } : {}),
       ...(localityKey !== undefined ? { localityKey } : {}),
       ...(deliveryLocation ? { deliveryLocation } : {}),
+      ...(deliveryPincode ? { deliveryPincode } : {}),
       ...(tip.tipCents > 0 ? { tipCents: tip.tipCents } : {}),
       ...(schedule.scheduledFor ? { scheduledFor: schedule.scheduledFor } : {}),
     },

@@ -131,12 +131,22 @@ export type ComplianceInvoiceSource = {
   customerName: string;
   issuedAt: Date;
   updatedAt: Date;
+  // GST fields from order (populated at checkout)
+  taxableValueCents?: number;
+  cgstCents?: number;
+  sgstCents?: number;
+  igstCents?: number;
+  totalGstCents?: number;
+  gstRateBps?: number;
+  placeOfSupplyState?: string;
+  restaurantGstin?: string;
+  hsnSacCode?: string;
 };
 
 /**
- * Payment-derived invoice records. Marketplace has no GST configuration, so tax
- * components are zero rather than invented; the taxable amount is the merchant's
- * settled money (gross less commission and refunds), never the gross capture.
+ * Payment-derived invoice records with GST breakdown.
+ * Uses GST data recorded at order time (taxableValueCents, cgstCents, etc.)
+ * Falls back to zero if GST data not available (legacy orders).
  */
 export function toComplianceInvoice(source: ComplianceInvoiceSource): MerchantComplianceInvoice {
   const amount = Math.max(0, Math.trunc(source.netPaise));
@@ -146,17 +156,25 @@ export function toComplianceInvoice(source: ComplianceInvoiceSource): MerchantCo
         : source.settlementStatus === "failed" ? "void"
           : "proforma";
   const invoiceNumber = source.paymentReference.slice(0, 120);
+
+  // Use GST data from order if available, otherwise fallback to zero
+  const taxableAmount = source.taxableValueCents ?? amount;
+  const cgstAmount = source.cgstCents ?? 0;
+  const sgstAmount = source.sgstCents ?? 0;
+  const igstAmount = source.igstCents ?? 0;
+  const totalGstAmount = source.totalGstCents ?? 0;
+
   return {
     invoiceNumber,
     externalId: `payment:${source.paymentReference}`.slice(0, 200),
     orderId: source.orderCode.slice(0, 120),
     recipientName: source.customerName.slice(0, 200),
-    recipientGstin: "",
-    taxableAmount: amount,
-    cgstAmount: 0,
-    sgstAmount: 0,
-    igstAmount: 0,
-    totalAmount: amount,
+    recipientGstin: source.restaurantGstin || "", // Restaurant's GSTIN (supplier)
+    taxableAmount,
+    cgstAmount,
+    sgstAmount,
+    igstAmount,
+    totalAmount: taxableAmount + totalGstAmount,
     currency: (source.currency.trim().toUpperCase() || "INR").slice(0, 3),
     status,
     issuedAt: source.issuedAt.toISOString(),

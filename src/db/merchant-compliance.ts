@@ -120,6 +120,16 @@ export async function listComplianceInvoices(
       customerName: order.customerName,
       issuedAt: payment.capturedAt ?? payment.updatedAt,
       updatedAt: payment.updatedAt,
+      // GST fields from order (recorded at checkout)
+      taxableValueCents: order.taxableValueCents,
+      cgstCents: order.cgstCents,
+      sgstCents: order.sgstCents,
+      igstCents: order.igstCents,
+      totalGstCents: order.totalGstCents,
+      gstRateBps: order.gstRateBps,
+      placeOfSupplyState: order.placeOfSupplyState ?? undefined,
+      restaurantGstin: order.restaurantGstin ?? undefined,
+      hsnSacCode: order.hsnSacCode ?? undefined,
     });
   });
 }
