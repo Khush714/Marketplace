@@ -2,14 +2,7 @@ import "server-only";
 import { randomBytes } from "node:crypto";
 import { and, asc, desc, eq, gt, gte, ilike, inArray, isNotNull, isNull, lt, lte, ne, or, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { db } from "@/db";
-import { findGlobalMerchantOfferByCode, findRedeemableMerchantOffer } from "@/db/merchant-offers";
-import { previewRedemption, spendLoyaltyPoints } from "@/db/loyalty";
-import {
-  ReferralError,
-  assertRewardForPreview,
-  attachReferralToOrder,
-  claimRewardForOrder,
-} from "@/db/referral-service";
+import { findRedeemableMerchantOffer } from "@/db/merchant-offers";
 import { publicRatingSql, publicRestaurantColumns } from "@/db/public-rating";
 import { externalOrderIdFor } from "@/db/pos-delivery";
 import {
@@ -65,7 +58,6 @@ import { resolveDeliveryLocality } from "@/lib/delivery-locality-core";
 import { deliveryAvailableSql, openNowSql } from "@/db/availability";
 import { discoverableRestaurant } from "@/lib/discoverability";
 import { parseScheduledFor, parseTipCents, scheduledSlotOpen, withTip } from "@/lib/checkout-extras-core";
-import { calculateGst, stateCodeFromPincode } from "@/lib/domain";
 import { closedReason, isRestaurantClosed } from "@/lib/restaurant-closure";
 import { escapeLike, MAX_SLUGS } from "@/lib/abuse-core";
 import { emitSecurityEvent } from "@/lib/security/security-events";
@@ -73,12 +65,10 @@ import { MAX_ITEM_QUANTITY } from "@/lib/order-input-core";
 import {
   billWithMerchantOffer,
   evaluateMerchantOffer,
-  offersAvailableToRestaurant,
   parseOfferCode,
   publicMerchantOfferDto,
   type PublicMerchantOffer,
 } from "@/lib/merchant-offer";
-import { billWithLoyaltyDiscount, type RedeemPlan } from "@/lib/loyalty-core";
 import {
   blocksRedemption,
   normalizeConnectionCode,
@@ -218,7 +208,7 @@ const INTEGRATION_TRACKING_STAGES: Record<string, OrderLifecycleStage> = {
     stageIndex: 4,
     stageKey: "out_for_delivery",
     stageLabel: "Out for delivery",
-    stageSub: "Your order has left the restaurant",
+    stageSub: "Your rider is on the way",
     delivered: false,
     riderProgress: 0.6,
   },
@@ -433,11 +423,7 @@ function toOrderDto(o: typeof orders.$inferSelect, restaurantLocality = ""): Ord
     posDeliveryStatus: o.posDeliveryStatus,
     posConnected: integrated,
     instructions: o.instructions,
-    // No rider assignment is recorded in this system, so never surface a
-    // seeded/fake rider name as if one had been assigned.
-    riderName: "",
-    deliveryOtp: o.deliveryOtp,
-    deliveryOtpExpiresAt: o.deliveryOtpExpiresAt ? new Date(o.deliveryOtpExpiresAt).toISOString() : null,
+    riderName: o.riderName,
     subtotalCents: o.subtotalCents,
     deliveryFeeCents: o.deliveryFeeCents,
     platformFeeCents: o.platformFeeCents,
@@ -447,9 +433,6 @@ function toOrderDto(o: typeof orders.$inferSelect, restaurantLocality = ""): Ord
     scheduledFor: o.scheduledFor ? new Date(o.scheduledFor).toISOString() : null,
     reviewPhotoIds: [...o.reviewPhotoIds],
     offerCode: o.offerCode,
-    loyaltyPointsSpent: o.loyaltyPointsSpent,
-    loyaltyDiscountCents: o.loyaltyDiscountCents,
-    loyaltyPointsEarned: o.loyaltyPointsEarned,
     feedback: feedbackDto(o),
     createdAt: new Date(o.createdAt).toISOString(),
     status,
@@ -3133,12 +3116,6 @@ export interface CreateOrderInput {
   applyOffer?: boolean;
   /** Selected Merchant App promo code. Re-resolved and repriced here, never trusted as a discount. */
   promoCode?: string;
-  /**
-   * Invite code captured from the referred browser. A selection only: the server
-   * resolves its hash, checks eligibility and attaches attribution in the same
-   * transaction that creates the order.
-   */
-  referralCode?: string;
   /** Absent → the row's "Home" default applies. */
   addressLabel?: string;
   addressText: string;
@@ -3158,12 +3135,6 @@ export interface CreateOrderInput {
    */
   customerInboxHash?: string | null;
   /**
-   * Server-resolved verified email and opt-in. Never accepted from the raw
-   * checkout body; the route fills these only from a live account session.
-   */
-  customerEmail?: string | null;
-  emailUpdatesOptIn?: boolean;
-  /**
    * Optional outlet claim (Phase 7). When present it must match the
    * restaurant's ACTIVE integration record outlet, else the checkout is
    * rejected (never silently routed to a different branch). Absent → legacy
@@ -3178,20 +3149,12 @@ export interface CreateOrderInput {
   /** Checkout's selected locality key and the URL's `?loc=` claim, rechecked before the write. */
   localityKey?: string;
   urlLocalityKey?: string | null;
-  /**
-   * Optional map pin from the address picker. Used for delivery-area admission
-   * and persisted as the order's dropoff coordinates so the paired Merchant App
-   * can register the Savour Rider task with a real location.
-   */
+  /** Optional map pin from the address picker; used for admission, never persisted. */
   deliveryLocation?: { latitude: number; longitude: number };
-  /** Customer delivery pincode for GST place-of-supply determination. */
-  deliveryPincode?: string;
   /** Customer-selected gratuity; repriced and stored only as a server-derived bill. */
   tipCents?: number;
   /** Optional future slot, validated against hours and closures before insert. */
   scheduledFor?: string;
-  /** Whole points requested from THIS restaurant's device wallet; a selection only. */
-  loyaltyPoints?: number;
 }
 
 /** Linked modifier group + its available options, resolved per menu item. */
@@ -3223,21 +3186,7 @@ export async function computeBill(
   items: CartLineSubmit[],
   applyOffer = false,
   promoCode?: string,
-  extras: {
-    tipCents?: number;
-    scheduledFor?: string;
-    /** SHA-256 of the browser inbox token, set by a route — never a raw client value. */
-    inboxHash?: string | null;
-    /** Whole points the customer selected; capped by the server before use. */
-    loyaltyPoints?: number;
-    /**
-     * Invite selection captured from a shared link. Attribution is attached only
-     * in createOrder; the preview keeps it only to tag the priced selection.
-     */
-    referralCode?: string;
-    /** Customer delivery pincode for GST place-of-supply determination. */
-    deliveryPincode?: string;
-  } = {},
+  extras: { tipCents?: number; scheduledFor?: string } = {},
 ): Promise<
   | {
       ok: true;
@@ -3253,12 +3202,7 @@ export async function computeBill(
         stalePrice: boolean;
         modifiers: { option: typeof modifierOptions.$inferSelect; quantity: number }[];
       }[];
-      /** Offer + tip applied, and the loyalty preview subtracted. Shown to the customer. */
       bill: BillBreakdown;
-      /** Offer applied but NO loyalty and NO tip; the base createOrder prices from. */
-      preLoyaltyBill: BillBreakdown;
-      /** Non-mutating redemption preview. createOrder debits for real in its transaction. */
-      loyalty: RedeemPlan;
       dropped: DroppedCartItem[];
     }
   | { ok: false; error: string; code?: string }
@@ -3405,90 +3349,40 @@ export async function computeBill(
     return { ok: false, error: "Enter a valid offer code", code: "INVALID_PROMO_CODE" };
   }
 
-  // Merchant/legacy offer is resolved FIRST. Loyalty is a second, separate
-  // discount on what remains and never changes `discountCents` (receipts keep
-  // the two savings apart). The preview is read-only; only createOrder debits.
-  let pricedBill = billFor(subtotal, r.offerPercent, r.offerMaxCents, applyOffer);
-  let offer = r.offer;
-  let offerAvailable = r.offerPercent > 0 || r.offerMaxCents > 0;
-  let promo: PublicMerchantOffer | null = null;
-  let resolvedPromoCode: string | null = null;
-
-  if (normalizedPromo) {
-    // A Merchant App code is an explicit alternative to the legacy listing offer,
-    // never a second discount stacked on top of it. Re-resolve the row by the
-    // restaurant AND the canonical code, then re-price from that row's rules; a
-    // client can no more name the percentage than it can name the total.
-    // Legacy restaurant offers win on a code collision. A global referral reward
-    // is the fallback: one private code, valid at every active kitchen.
-    const restaurantOffer = await findRedeemableMerchantOffer(r.id, normalizedPromo);
-    const globalOffer = restaurantOffer ? null : await findGlobalMerchantOfferByCode(normalizedPromo);
-    const available = offersAvailableToRestaurant(
-      [restaurantOffer, globalOffer].filter((row): row is NonNullable<typeof row> => Boolean(row)),
-      r.id,
-    );
-    const found = available[0];
-    if (!found) {
-      return { ok: false, error: "That offer is not available for this restaurant", code: "PROMO_NOT_FOUND" };
-    }
-    // A referral reward is also a normal single-use offer row, so it is priced
-    // here by the same rules. Unlike a public offer it carries an entitlement:
-    // the preview must be for the browser that actually earned the code.
-    try {
-      await assertRewardForPreview({
-        restaurantId: r.id,
-        offerId: found.offer.id,
-        code: normalizedPromo,
-        inboxHash: extras.inboxHash ?? null,
-        scope: found.offer.scope === "global" ? "global" : "restaurant",
-      });
-    } catch (error) {
-      if (error instanceof ReferralError) return { ok: false, error: error.message, code: error.code };
-      throw error;
-    }
-    const evaluated = evaluateMerchantOffer(found.offer, found.redemptions, subtotal);
-    if (!evaluated.ok) return { ok: false, error: evaluated.error, code: evaluated.code };
-    pricedBill = billWithMerchantOffer(pricedBill, evaluated.discountCents);
-    promo = publicMerchantOfferDto(found.offer, found.redemptions);
-    offer = promo.title;
-    offerAvailable = true;
-    resolvedPromoCode = normalizedPromo;
+  const bill = billFor(subtotal, r.offerPercent, r.offerMaxCents, applyOffer);
+  if (!normalizedPromo) {
+    return {
+      ok: true,
+      restaurant: r,
+      offer: r.offer,
+      offerAvailable: r.offerPercent > 0 || r.offerMaxCents > 0,
+      lines,
+      bill: withTip(bill, tip.tipCents),
+      dropped,
+    };
   }
 
-  const loyalty = await previewRedemption({
-    restaurantId: r.id,
-    inboxHash: extras.inboxHash ?? null,
-    requestedPoints: extras.loyaltyPoints ?? 0,
-    postOfferCents: pricedBill.subtotalCents - pricedBill.discountCents,
-  });
+  // A Merchant App code is an explicit alternative to the legacy listing offer,
+  // never a second discount stacked on top of it. Re-resolve the row by the
+  // restaurant AND the canonical code, then re-price from that row's rules; a
+  // client can no more name the percentage than it can name the total.
+  const found = await findRedeemableMerchantOffer(r.id, normalizedPromo);
+  if (!found) {
+    return { ok: false, error: "That offer is not available for this restaurant", code: "PROMO_NOT_FOUND" };
+  }
+  const evaluated = evaluateMerchantOffer(found.offer, found.redemptions, subtotal);
+  if (!evaluated.ok) return { ok: false, error: evaluated.error, code: evaluated.code };
 
-  // Build final bill with tip and loyalty discount applied
-  const finalBill = withTip(billWithLoyaltyDiscount(pricedBill, loyalty.discountCents), tip.tipCents);
-
-  // Calculate GST if restaurant is GST-registered
-  const customerStateCode = extras.deliveryPincode ? stateCodeFromPincode(extras.deliveryPincode) : null;
-  const billWithGst = r.gstRegistered && r.gstRateBps && r.gstRateBps > 0
-    ? calculateGst(
-        finalBill,
-        tip.tipCents,
-        r.gstRateBps,
-        r.gstInclusive ?? true,
-        r.gstStateCode ?? undefined,
-        customerStateCode ?? undefined,
-      )
-    : finalBill;
-
+  const promo = publicMerchantOfferDto(found.offer, found.redemptions);
   return {
     ok: true,
     restaurant: r,
-    offer,
-    offerAvailable,
-    ...(promo ? { promo } : {}),
-    ...(resolvedPromoCode ? { promoCode: resolvedPromoCode } : {}),
+    offer: promo.title,
+    offerAvailable: true,
+    promo,
+    promoCode: normalizedPromo,
     lines,
-    bill: billWithGst,
-    preLoyaltyBill: pricedBill,
-    loyalty,
+    bill: withTip(billWithMerchantOffer(bill, evaluated.discountCents), tip.tipCents),
     dropped,
   };
 }
@@ -3629,13 +3523,12 @@ export async function createOrder(
     input.items,
     input.applyOffer === true,
     input.promoCode,
-    { tipCents: input.tipCents, scheduledFor: input.scheduledFor, inboxHash: input.customerInboxHash ?? null,
-      loyaltyPoints: input.loyaltyPoints ?? 0, deliveryPincode: input.deliveryPincode },
+    { tipCents: input.tipCents, scheduledFor: input.scheduledFor },
   );
   if (!computed.ok) return { ok: false, error: computed.error, code: computed.code };
   const parsedTip = parseTipCents(input.tipCents);
   if (!parsedTip.ok) return { ok: false, error: parsedTip.error, code: "INVALID_TIP" };
-  const { restaurant: r, lines, preLoyaltyBill } = computed;
+  const { restaurant: r, lines, bill } = computed;
 
   const locality = resolveDeliveryLocality({
     localityKey: input.localityKey,
@@ -3710,70 +3603,36 @@ export async function createOrder(
         .insert(orders)
         .values({
           code: makeOrderCode(),
-          trackingTokenHash: hashTrackingToken(trackingToken),
+        trackingTokenHash: hashTrackingToken(trackingToken),
         restaurantId: r.id,
         restaurantName: r.name,
         restaurantSlug: r.slug,
         items: snapshot,
         addressLabel: input.addressLabel,
         addressText: input.addressText,
-        ...(input.deliveryLocation
-          ? {
-              deliveryLatitude: input.deliveryLocation.latitude,
-              deliveryLongitude: input.deliveryLocation.longitude,
-            }
-          : {}),
         customerName: input.customerName,
         phone: input.phone,
         paymentMethod: input.paymentMethod,
         instructions: input.instructions ?? "",
-        // Delivery is now a recorded handoff; no rider is assigned here.
-        riderName: "",
-        subtotalCents: preLoyaltyBill.subtotalCents,
-        deliveryFeeCents: preLoyaltyBill.deliveryFeeCents,
-        platformFeeCents: preLoyaltyBill.platformFeeCents,
-        discountCents: preLoyaltyBill.discountCents,
+        riderName: ["Arjun Mehta", "Ravi Kumar", "Sana Sheikh", "Dev Patil"][Math.floor(Math.random() * 4)],
+        subtotalCents: bill.subtotalCents,
+        deliveryFeeCents: bill.deliveryFeeCents,
+        platformFeeCents: bill.platformFeeCents,
+        discountCents: bill.discountCents,
         tipCents: parsedTip.tipCents,
         scheduledFor: input.scheduledFor ? new Date(input.scheduledFor) : null,
-        totalCents: preLoyaltyBill.totalCents + parsedTip.tipCents,
+        totalCents: bill.totalCents,
         // Only a server-resolved code is ever stamped. This is what makes the
         // offer's usage limit and the Merchant App's redemption count real.
         offerCode: computed.promoCode ?? null,
         clientRequestId,
         customerInboxHash: input.customerInboxHash ?? null,
-        // Email is stored only on the order, and only when the signed-in account
-        // has a verified address and the customer opted in for this order.
-        customerEmail: input.emailUpdatesOptIn && input.customerEmail ? input.customerEmail : null,
-        emailUpdatesOptIn: Boolean(input.emailUpdatesOptIn && input.customerEmail),
         posConnected,
         merchantManaged,
         ...(claimedOutletId ? { outletId: claimedOutletId } : {}),
         ...(input.customerAccountId ? { customerAccountId: input.customerAccountId } : {}),
-          })
-          .returning();
-
-      // Attribution is resolved here from the hash of a browser-held code, in
-      // the same transaction as the order. A stale or foreign invite can fail
-      // the checkout, but it can never invent a discount or change the total.
-      await attachReferralToOrder(tx, {
-        restaurantId: r.id,
-        code: input.referralCode,
-        inboxHash: input.customerInboxHash ?? null,
-        orderId: row.id,
-      });
-
-      // A referral reward is a private, one-use offer. The conditional claim
-      // below is the authority; the preview above only priced it.
-      if (computed.promoCode && computed.promo?.id) {
-        await claimRewardForOrder(tx, {
-          restaurantId: r.id,
-          offerId: computed.promo.id,
-          code: computed.promoCode,
-          inboxHash: input.customerInboxHash ?? null,
-          scope: computed.promo.scope ?? "restaurant",
-          orderId: row.id,
-        });
-      }
+        })
+        .returning();
 
       // Phase 4 — persist the stable external order id (mkt_ord_<id>) so the
       // POS status webhook resolver can find this order by (restaurant, external
@@ -3784,45 +3643,13 @@ export async function createOrder(
           .set({ externalOrderId: externalOrderIdFor(row.id) })
           .where(eq(orders.id, row.id));
       }
-
-      // Rewards are debited HERE, after the offer has been applied and inside
-      // the same transaction as the order. The computed preview is not trusted
-      // for the write: the wallet row is locked and the balance rechecked, so a
-      // concurrent spend or a stale preview cannot overdraw the member.
-      let finalRow = row;
-      if (input.customerInboxHash && (input.loyaltyPoints ?? 0) > 0) {
-        const plan = await spendLoyaltyPoints(tx, {
-          restaurantId: r.id,
-          inboxHash: input.customerInboxHash,
-          orderId: row.id,
-          requestedPoints: input.loyaltyPoints ?? 0,
-          postOfferCents: preLoyaltyBill.subtotalCents - preLoyaltyBill.discountCents,
-        });
-        if (plan.points > 0) {
-          const [discounted] = await tx
-            .update(orders)
-            .set({
-              loyaltyPointsSpent: plan.points,
-              loyaltyDiscountCents: plan.discountCents,
-              // Tip is added by the row insert; the offer discount stays
-              // separate in `discountCents` for receipts.
-              totalCents: Math.max(0, preLoyaltyBill.totalCents + parsedTip.tipCents - plan.discountCents),
-            })
-            .where(eq(orders.id, row.id))
-            .returning();
-          if (discounted) finalRow = discounted;
-        }
-      }
-      return finalRow;
+      return row;
     });
 
     return { ok: true, order: toOrderDto(created), trackingToken };
   } catch (e) {
     if (e instanceof StockUnavailable) {
       return { ok: false, error: e.message, code: "INSUFFICIENT_STOCK" };
-    }
-    if (e instanceof ReferralError) {
-      return { ok: false, error: e.message, code: e.code };
     }
     // Concurrent retry with the same key: the unique constraint let one win;
     // return the surviving order so the caller sees a single result.
@@ -3860,19 +3687,6 @@ export async function getOrderByCode(code: string): Promise<OrderDto | null> {
     .where(eq(orders.code, code.toUpperCase()))
     .limit(1);
   return row ? toOrderDto(row.order, row.locality) : null;
-}
-
-/**
- * Resolve an order by code with full GST fields for invoice generation.
- * Returns the raw order row with all GST columns, not the DTO.
- */
-export async function getOrderByCodeForInvoice(code: string): Promise<typeof orders.$inferSelect | null> {
-  const [row] = await db
-    .select()
-    .from(orders)
-    .where(eq(orders.code, code.toUpperCase()))
-    .limit(1);
-  return row ?? null;
 }
 
 /**

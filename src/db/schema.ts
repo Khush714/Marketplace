@@ -10,11 +10,9 @@ import {
   boolean,
   foreignKey,
   index,
-  doublePrecision,
   integer,
   jsonb,
   pgTable,
-  primaryKey,
   real,
   serial,
   text,
@@ -114,18 +112,6 @@ export const restaurants = pgTable("restaurants", {
   closureReason: text("closure_reason").notNull().default(""),
   closureUntil: timestamp("closure_until", { withTimezone: true }),
   scheduledLeaves: jsonb("scheduled_leaves").$type<{ date: string; reason: string }[]>().notNull().default([]),
-  /** GST registration number (15-char GSTIN). Null = not GST-registered. */
-  gstin: text("gstin"),
-  /** 2-char state code from GSTIN (e.g., "24" for Gujarat). Derived from GSTIN on save. */
-  gstStateCode: text("gst_state_code"),
-  /** Whether the restaurant is GST-registered and should charge GST. */
-  gstRegistered: boolean("gst_registered").notNull().default(false),
-  /** GST rate in basis points (500 = 5%, 1800 = 18%). Default 5% for restaurant services (SAC 996331). */
-  gstRateBps: integer("gst_rate_bps").notNull().default(500),
-  /** Whether menu prices are GST-inclusive (true) or GST-exclusive (false). Default true for India B2C. */
-  gstInclusive: boolean("gst_inclusive").notNull().default(true),
-  /** HSN/SAC code for the restaurant's supply. Default 996331 (Restaurant services). */
-  hsnSacCode: text("hsn_sac_code").notNull().default("996331"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   // Phase 10 (10.3): `restaurantIdForOwnerKey` resolves identity with
@@ -501,12 +487,12 @@ export const integrationAudit = pgTable(
  * for guests): account sessions carry identity/profile and explicitly/proven
  * linked orders across devices. Guest checkout remains supported.
  *
- * Identity paths share this table without conflating identifiers: the original
- * verified-phone/OTP flow (phone_e164 + phone_verified_at), Marketplace email
- * OTP (email + email_verified_at), and free Google Sign-In (google_sub + email).
- * A phone-only account has NULL email/google_sub; an email-only account has NULL
- * phone columns. A verified email may be attached to an existing session and is
- * the only basis for opting into order-update emails.
+ * Two sign-in paths share this table without conflating identity: the original
+ * verified-phone/OTP flow (phone_e164 + phone_verified_at) and free Google
+ * Sign-In (google_sub + email). A Google-only account has NULL phone columns;
+ * a phone-only account has NULL google_sub/email. Neither path synthesizes the
+ * other's identifier, and an existing account is only ever modified by the path
+ * whose identifier it actually carries.
  */
 export const customerAccounts = pgTable(
   "customer_accounts",
@@ -515,14 +501,9 @@ export const customerAccounts = pgTable(
     /** NULL for Google-only accounts; unchanged and unique for OTP accounts. */
     phoneE164: text("phone_e164"),
     phoneVerifiedAt: timestamp("phone_verified_at", { withTimezone: true }),
-    /** Normalized lowercase email for email-OTP/Google accounts; NULL for phone-only accounts. */
+    /** Normalized lowercase email for Google accounts; NULL for phone-only accounts. */
     email: text("email"),
-    /** Set only after the customer proves control of the email address. */
-    emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true }),
-    /** Explicit opt-in for transactional order/status emails; verified email only. */
-    emailUpdatesOptIn: boolean("email_updates_opt_in").notNull().default(false),
-    emailUpdatesOptedAt: timestamp("email_updates_opted_at", { withTimezone: true }),
-    /** Stable Google subject id ("sub"); NULL for phone/email-only accounts. */
+    /** Stable Google subject id ("sub"); NULL for phone-only accounts. */
     googleSub: text("google_sub"),
     name: text("name").notNull().default(""),
     /** Optional avatar key: "male" | "female" | "" (unset). */
@@ -548,12 +529,7 @@ export const customerAuthChallenges = pgTable(
   "customer_auth_challenges",
   {
     id: serial("id").primaryKey(),
-    /** Phone identity for SMS challenges; NULL for email challenges. */
-    phoneE164: text("phone_e164"),
-    /** Normalized lowercase email for email challenges; NULL for SMS challenges. */
-    email: text("email"),
-    /** Delivery channel; keeps a phone and an email challenge from being confused. */
-    channel: text("channel").notNull().default("phone"),
+    phoneE164: text("phone_e164").notNull(),
     purpose: text("purpose").notNull().default("login"),
     codeHash: text("code_hash").notNull(),
     attemptCount: integer("attempt_count").notNull().default(0),
@@ -564,7 +540,6 @@ export const customerAuthChallenges = pgTable(
   },
   (t) => [
     index("customer_auth_challenges_phone_purpose_expires_idx").on(t.phoneE164, t.purpose, t.expiresAt),
-    index("customer_auth_challenges_email_purpose_expires_idx").on(t.email, t.purpose, t.expiresAt),
     index("customer_auth_challenges_expires_at_idx").on(t.expiresAt),
   ],
 );
@@ -609,9 +584,6 @@ export const customerAddresses = pgTable(
       .references(() => customerAccounts.id, { onDelete: "cascade" }),
     label: text("label").notNull().default("Other"),
     text: text("text").notNull(),
-    /** Optional map pin chosen when the address was saved; nullable for text-only rows. */
-    latitude: doublePrecision("latitude"),
-    longitude: doublePrecision("longitude"),
     isDefault: boolean("is_default").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -662,80 +634,6 @@ export const customerCarts = pgTable(
 
 export type CustomerCartRow = typeof customerCarts.$inferSelect;
 
-/**
- * Per-listing rewards program. A missing row means the Marketplace defaults
- * apply, so a new restaurant is not left with an unusable checkout; an ops row
- * exists only when someone explicitly tunes or disables the program.
- */
-export const loyaltyPrograms = pgTable(
-  "loyalty_programs",
-  {
-    restaurantId: integer("restaurant_id")
-      .primaryKey()
-      .references(() => restaurants.id, { onDelete: "cascade" }),
-    enabled: boolean("enabled").notNull().default(true),
-    earnCentsPerPoint: integer("earn_cents_per_point").notNull().default(10_000),
-    redeemCentsPerPoint: integer("redeem_cents_per_point").notNull().default(100),
-    minRedeemPoints: integer("min_redeem_points").notNull().default(10),
-    maxRedeemCents: integer("max_redeem_cents").notNull().default(20_000),
-    maxRedeemPercent: integer("max_redeem_percent").notNull().default(50),
-    maxEarnPerOrder: integer("max_earn_per_order").notNull().default(200),
-    dailyEarnCap: integer("daily_earn_cap").notNull().default(1_000),
-    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-);
-
-/**
- * Device-scoped rewards wallet, one per listing. The inbox token never reaches
- * the database: only its SHA-256 hash keys this row, exactly like notifications.
- */
-export const loyaltyMembers = pgTable(
-  "loyalty_members",
-  {
-    restaurantId: integer("restaurant_id")
-      .notNull()
-      .references(() => restaurants.id, { onDelete: "cascade" }),
-    inboxHash: text("inbox_hash").notNull(),
-    balancePoints: integer("balance_points").notNull().default(0),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [primaryKey({ columns: [t.restaurantId, t.inboxHash] })],
-);
-
-/**
- * Append-only points journal. The dedupe key is load-bearing: earn, redeem and
- * reversal replays from idempotent order/status events must collapse here, and
- * a concurrent double-spend must be stopped by the unique index.
- */
-export const loyaltyLedger = pgTable(
-  "loyalty_ledger",
-  {
-    id: serial("id").primaryKey(),
-    restaurantId: integer("restaurant_id")
-      .notNull()
-      .references(() => restaurants.id, { onDelete: "cascade" }),
-    inboxHash: text("inbox_hash").notNull(),
-    orderId: integer("order_id")
-      .notNull()
-      .references(() => orders.id, { onDelete: "cascade" }),
-    kind: text("kind").notNull(),
-    points: integer("points").notNull(),
-    balanceAfter: integer("balance_after").notNull(),
-    dedupeKey: text("dedupe_key").notNull(),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [
-    uniqueIndex("loyalty_ledger_dedupe_unique").on(t.restaurantId, t.dedupeKey),
-    index("loyalty_ledger_member_created_idx").on(t.restaurantId, t.inboxHash, t.createdAt),
-    index("loyalty_ledger_order_idx").on(t.orderId),
-  ],
-);
-
-export type LoyaltyProgramRow = typeof loyaltyPrograms.$inferSelect;
-export type LoyaltyMemberRow = typeof loyaltyMembers.$inferSelect;
-export type LoyaltyLedgerRow = typeof loyaltyLedger.$inferSelect;
-
 export const orders = pgTable(
   "orders",
   {
@@ -759,14 +657,6 @@ export const orders = pgTable(
     items: jsonb("items").notNull().$type<OrderItemSnapshot[]>(),
     addressLabel: text("address_label").notNull().default("Home"),
     addressText: text("address_text").notNull(),
-    /**
-     * The dropoff pin chosen at checkout, when the customer picked one. Stored
-     * so the paired Merchant App can hand Savour Rider real coordinates when it
-     * accepts a delivery order. NULL is the honest "no pin" value — dispatch
-     * must never invent a location from the address text.
-     */
-    deliveryLatitude: doublePrecision("delivery_latitude"),
-    deliveryLongitude: doublePrecision("delivery_longitude"),
     customerName: text("customer_name").notNull(),
     phone: text("phone").notNull(),
     paymentMethod: text("payment_method").notNull().default("upi"),
@@ -780,31 +670,12 @@ export const orders = pgTable(
      */
     paymentStatus: text("payment_status").notNull().default("UNPAID"),
     instructions: text("instructions").notNull().default(""),
-    /** Reserved for a future verified assignment; never seeded with a fake rider. */
-    riderName: text("rider_name").notNull().default(""),
+    riderName: text("rider_name").notNull().default("Arjun Mehta"),
     subtotalCents: integer("subtotal_cents").notNull(),
     deliveryFeeCents: integer("delivery_fee_cents").notNull(),
     platformFeeCents: integer("platform_fee_cents").notNull(),
     discountCents: integer("discount_cents").notNull().default(0),
     totalCents: integer("total_cents").notNull(),
-    /** GST: taxable value (food + fees + tip - discount) before GST. */
-    taxableValueCents: integer("taxable_value_cents").notNull().default(0),
-    /** GST: CGST amount in paise (intra-state). */
-    cgstCents: integer("cgst_cents").notNull().default(0),
-    /** GST: SGST amount in paise (intra-state). */
-    sgstCents: integer("sgst_cents").notNull().default(0),
-    /** GST: IGST amount in paise (inter-state). */
-    igstCents: integer("igst_cents").notNull().default(0),
-    /** GST: total GST amount in paise (cgst + sgst + igst). */
-    totalGstCents: integer("total_gst_cents").notNull().default(0),
-    /** GST rate in basis points at order time (500 = 5%). Snapshot for audit. */
-    gstRateBps: integer("gst_rate_bps").notNull().default(500),
-    /** Place of supply state code (2-char, e.g., "24" for Gujarat). */
-    placeOfSupplyState: text("place_of_supply_state"),
-    /** Restaurant GSTIN at order time (snapshot for invoice). */
-    restaurantGstin: text("restaurant_gstin"),
-    /** HSN/SAC code at order time (snapshot for invoice). */
-    hsnSacCode: text("hsn_sac_code").notNull().default("996331"),
     /**
      * Canonical merchant-offer code applied at checkout, when one was used.
      * Stamped from the server-evaluated promotion — never from a client-supplied
@@ -812,12 +683,6 @@ export const orders = pgTable(
      * from real orders. NULL for the legacy restaurant offer or no discount.
      */
     offerCode: text("offer_code"),
-    /** Device rewards redeemed at checkout, in whole points. Never client-trusted. */
-    loyaltyPointsSpent: integer("loyalty_points_spent").notNull().default(0),
-    /** Paise discounted by those points, applied after the offer and before fees. */
-    loyaltyDiscountCents: integer("loyalty_discount_cents").notNull().default(0),
-    /** Points credited after verified completion; zero until the order completes. */
-    loyaltyPointsEarned: integer("loyalty_points_earned").notNull().default(0),
     /**
      * Client-supplied idempotency key: the first order carrying a given key
      * wins; retries return the same order instead of creating a duplicate.
@@ -880,19 +745,6 @@ export const orders = pgTable(
      * and its order notifications. NULL for orders created without an inbox hash.
      */
     customerInboxHash: text("customer_inbox_hash"),
-    /**
-     * Server-resolved normalized email from a verified customer account. Never
-     * accepted from the checkout payload; NULL for guests and unverified accounts.
-     */
-    customerEmail: text("customer_email"),
-    /** True only when the signed-in account opted into email order updates. */
-    emailUpdatesOptIn: boolean("email_updates_opt_in").notNull().default(false),
-    /**
-     * Referral attribution only. The FK to `referral_invites` is declared in the
-     * migration so the orders table can stay independent of the referral tables.
-     * Never a discount by itself: rewards are issued only after completion.
-     */
-    referralInviteId: uuid("referral_invite_id"),
     /** Separate Marketplace ↔ Merchant App lifecycle; never reuse POS integrationStatus. */
     merchantManaged: boolean("merchant_managed").notNull().default(false),
     merchantStatus: text("merchant_status").notNull().default("PLACED"),
@@ -904,34 +756,6 @@ export const orders = pgTable(
     scheduledFor: timestamp("scheduled_for", { withTimezone: true }),
     merchantRejectionReason: text("merchant_rejection_reason").notNull().default(""),
     merchantFulfilment: text("merchant_fulfilment").notNull().default("delivery"),
-    /**
-     * Explicit delivery facts recorded by the paired Merchant App. These are
-     * never inferred from a kitchen status: no booking means no provider
-     * reference, and OUT_FOR_DELIVERY records a pickup — not a rider assignment.
-     */
-    deliveryBookingReference: text("delivery_booking_reference"),
-    deliveryRecordedAt: timestamp("delivery_recorded_at", { withTimezone: true }),
-    deliveryPickupConfirmedAt: timestamp("delivery_pickup_confirmed_at", { withTimezone: true }),
-    deliveryDeliveredAt: timestamp("delivery_delivered_at", { withTimezone: true }),
-    /**
-     * True when the paired Merchant App handed this delivery to Savour Rider.
-     * The rider then owns the last two stages (pickup and completion), so the
-     * manual CONFIRM_PICKUP/CONFIRM_DELIVERY actions are neither advertised nor
-     * accepted. Set only after Rider accepted the task, never inferred from a
-     * kitchen status; legacy rows stay false and keep the manual flow.
-     */
-    riderManaged: boolean("rider_managed").notNull().default(false),
-    riderDeliveryTaskId: text("rider_delivery_task_id"),
-    riderManagedAt: timestamp("rider_managed_at", { withTimezone: true }),
-    /**
-     * Delivery-completion OTP supplied by the paired Merchant App (sourced from
-     * the Savour Rider task). The customer reads it on the tracking page and
-     * tells it to the rider, who must type it to complete the dropoff. NULL
-     * until a rider is assigned and the Merchant has pushed it; cleared/rotated
-     * as the Rider rotates it. Expires with `deliveryOtpExpiresAt`.
-     */
-    deliveryOtp: text("delivery_otp"),
-    deliveryOtpExpiresAt: timestamp("delivery_otp_expires_at", { withTimezone: true }),
     /**
      * Explicit/proven link to an authenticated account (nullable, additive).
      * Guest and token/session ownership remain valid; orders stay financial
@@ -978,7 +802,6 @@ export const orders = pgTable(
     index("orders_restaurant_merchant_status_created_idx").on(t.restaurantId, t.merchantStatus, t.createdAt),
     // Explicit/proven account-linked history.
     index("orders_customer_account_id_idx").on(t.customerAccountId),
-    index("orders_restaurant_referral_idx").on(t.restaurantId, t.referralInviteId),
     uniqueIndex("orders_external_order_id_unique").on(t.externalOrderId),
     uniqueIndex("orders_tracking_token_hash_unique").on(t.trackingTokenHash),
   ],
@@ -1043,38 +866,6 @@ export const customerNotifications = pgTable(
     index("customer_notifications_inbox_created_idx").on(t.inboxHash, t.createdAt),
   ],
 );
-
-/**
- * Deduplicated delivery record for transactional customer emails. The recipient
- * is intentionally NOT copied here: the only address stored anywhere is
- * `orders.customer_email`; this row keeps a hash solely for auditing which
- * normalized address was mailed. No raw email, subject, or body is persisted.
- */
-export const customerEmailNotifications = pgTable(
-  "customer_email_notifications",
-  {
-    id: serial("id").primaryKey(),
-    orderId: integer("order_id")
-      .notNull()
-      .references(() => orders.id, { onDelete: "cascade" }),
-    kind: text("kind").notNull(),
-    /** Stable per-order/state key so replayed webhooks cannot send twice. */
-    dedupeKey: text("dedupe_key").notNull(),
-    /** SHA-256 of the normalized email, never the address itself. */
-    recipientHash: text("recipient_hash").notNull(),
-    providerMessageId: text("provider_message_id"),
-    status: text("status").notNull().default("sent"),
-    /** Coarse non-secret failure class for ops; never provider error text. */
-    errorClass: text("error_class"),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [
-    uniqueIndex("customer_email_notifications_order_dedupe_unique").on(t.orderId, t.dedupeKey),
-    index("customer_email_notifications_order_id_idx").on(t.orderId),
-  ],
-);
-
-export type CustomerEmailNotificationRow = typeof customerEmailNotifications.$inferSelect;
 
 /**
  * Delivery journal — the durable at-least-once record of every Marketplace
@@ -1467,20 +1258,11 @@ export const merchantOrderEvents = pgTable(
     fromStatus: text("from_status").notNull(),
     toStatus: text("to_status").notNull(),
     reason: text("reason").notNull().default(""),
-    /** Canonical action that produced this row; older status-only rows keep NULL. */
-    action: text("action"),
-    /** Stable key from the Merchant App, used to make action retries safe. */
-    idempotencyKey: text("idempotency_key"),
-    /** Provider booking reference attached to RECORD_BOOKING, when supplied. */
-    reference: text("reference"),
-    /** Client-observed time of the fact; NULL means the server's commit time. */
-    occurredAt: timestamp("occurred_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     index("merchant_order_events_order_idx").on(t.orderId),
     index("merchant_order_events_restaurant_idx").on(t.restaurantId),
-    uniqueIndex("merchant_order_events_restaurant_idem_idx").on(t.restaurantId, t.orderId, t.idempotencyKey),
   ],
 );
 
@@ -1609,12 +1391,6 @@ export const merchantPayoutBatchLines = pgTable(
     netCents: integer("net_cents").notNull().default(0),
     currency: text("currency").notNull().default("INR"),
     capturedAt: timestamp("captured_at", { withTimezone: true }).notNull(),
-    /** TCS (Tax Collected at Source) u/s 52: 1% on net taxable value paid to restaurant. */
-    tcsCgstCents: integer("tcs_cgst_cents").notNull().default(0),
-    tcsSgstCents: integer("tcs_sgst_cents").notNull().default(0),
-    tcsIgstCents: integer("tcs_igst_cents").notNull().default(0),
-    tcsDeductedAt: timestamp("tcs_deducted_at", { withTimezone: true }),
-    tcsCertificateId: text("tcs_certificate_id"), // GSTR-8A reference
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -1713,9 +1489,7 @@ export const merchantOffers = pgTable(
   "merchant_offers",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    // Global referral rewards have no restaurant; merchant offers keep theirs.
-    restaurantId: integer("restaurant_id").references(() => restaurants.id, { onDelete: "cascade" }),
-    scope: text("scope", { enum: ["restaurant", "global"] }).notNull().default("restaurant"),
+    restaurantId: integer("restaurant_id").notNull().references(() => restaurants.id, { onDelete: "cascade" }),
     code: text("code").notNull(),
     title: text("title").notNull(),
     description: text("description").notNull().default(""),
@@ -1733,109 +1507,10 @@ export const merchantOffers = pgTable(
   },
   (t) => [
     uniqueIndex("merchant_offers_restaurant_code_idx").on(t.restaurantId, t.code),
-    uniqueIndex("merchant_offers_global_code_idx").on(t.code).where(sql`scope = 'global'`),
     index("merchant_offers_restaurant_active_idx").on(t.restaurantId, t.active, t.archived),
   ],
 );
 export type MerchantOfferRow = typeof merchantOffers.$inferSelect;
-
-/**
- * Hashed invite codes for a listing. The raw 64-hex code exists only in the
- * inviter's browser and in the shared link; the database stores only SHA-256.
- */
-export const referralInvites = pgTable(
-  "referral_invites",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    restaurantId: integer("restaurant_id").references(() => restaurants.id, { onDelete: "cascade" }),
-    restaurantSlug: text("restaurant_slug"),
-    scope: text("scope", { enum: ["restaurant", "global"] }).notNull().default("restaurant"),
-    codeHash: text("code_hash").notNull(),
-    inviterInboxHash: text("inviter_inbox_hash").notNull(),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
-    revokedAt: timestamp("revoked_at", { withTimezone: true }),
-  },
-  (t) => [
-    uniqueIndex("referral_invites_code_hash_idx").on(t.codeHash),
-    uniqueIndex("referral_invites_active_inviter_idx")
-      .on(t.restaurantId, t.inviterInboxHash)
-      .where(sql`revoked_at is null`),
-    uniqueIndex("referral_invites_global_active_inviter_idx")
-      .on(t.inviterInboxHash)
-      .where(sql`revoked_at is null and scope = 'global'`),
-    index("referral_invites_restaurant_created_idx").on(t.restaurantId, t.createdAt),
-  ],
-);
-
-/** One pending conversion per referred browser/listing; only completion earns. */
-export const referralConversions = pgTable(
-  "referral_conversions",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    restaurantId: integer("restaurant_id")
-      .notNull()
-      .references(() => restaurants.id, { onDelete: "cascade" }),
-    inviteId: uuid("invite_id")
-      .notNull()
-      .references(() => referralInvites.id, { onDelete: "cascade" }),
-    orderId: integer("order_id")
-      .notNull()
-      .references(() => orders.id, { onDelete: "cascade" }),
-    scope: text("scope", { enum: ["restaurant", "global"] }).notNull().default("restaurant"),
-    inviterInboxHash: text("inviter_inbox_hash").notNull(),
-    referredInboxHash: text("referred_inbox_hash").notNull(),
-    status: text("status").notNull().default("pending"),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
-  },
-  (t) => [
-    uniqueIndex("referral_conversions_order_idx").on(t.orderId),
-    uniqueIndex("referral_conversions_friend_active_idx")
-      .on(t.restaurantId, t.referredInboxHash)
-      .where(sql`status <> 'void'`),
-    uniqueIndex("referral_conversions_global_friend_active_idx")
-      .on(t.referredInboxHash)
-      .where(sql`status <> 'void' and scope = 'global'`),
-    index("referral_conversions_restaurant_status_idx").on(t.restaurantId, t.status, t.createdAt),
-    index("referral_conversions_invite_idx").on(t.inviteId),
-  ],
-);
-
-/** Entitlements mirrored from a normal, single-use `merchant_offers` row. */
-export const referralRewards = pgTable(
-  "referral_rewards",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    restaurantId: integer("restaurant_id").references(() => restaurants.id, { onDelete: "cascade" }),
-    scope: text("scope", { enum: ["restaurant", "global"] }).notNull().default("restaurant"),
-    conversionId: uuid("conversion_id")
-      .notNull()
-      .references(() => referralConversions.id, { onDelete: "cascade" }),
-    offerId: uuid("offer_id")
-      .notNull()
-      .references(() => merchantOffers.id, { onDelete: "cascade" }),
-    inviterInboxHash: text("inviter_inbox_hash").notNull(),
-    code: text("code").notNull(),
-    amountCents: integer("amount_cents").notNull(),
-    minOrderCents: integer("min_order_cents").notNull(),
-    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
-    status: text("status").notNull().default("active"),
-    redeemedOrderId: integer("redeemed_order_id").references(() => orders.id, { onDelete: "set null" }),
-    redeemedAt: timestamp("redeemed_at", { withTimezone: true }),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [
-    uniqueIndex("referral_rewards_conversion_idx").on(t.conversionId),
-    uniqueIndex("referral_rewards_offer_idx").on(t.offerId),
-    index("referral_rewards_inbox_created_idx").on(t.inviterInboxHash, t.createdAt),
-    index("referral_rewards_restaurant_status_idx").on(t.restaurantId, t.status),
-  ],
-);
-
-export type ReferralInviteRow = typeof referralInvites.$inferSelect;
-export type ReferralConversionRow = typeof referralConversions.$inferSelect;
-export type ReferralRewardRow = typeof referralRewards.$inferSelect;
 
 export type MenuCategoryRow = typeof menuCategories.$inferSelect;
 export type ModifierGroupRow = typeof modifierGroups.$inferSelect;
