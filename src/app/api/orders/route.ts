@@ -1,4 +1,9 @@
 import { NextRequest } from "next/server";
+import { createHash } from "node:crypto";
+import { eq } from "drizzle-orm";
+import { db } from "@/db";
+import { customerEmailNotifications } from "@/db/schema";
+import { sendCustomerOrderEmail } from "@/lib/email";
 import { bindOrderCodesToSession, createOrder, getOrderByCode, recordIntegrationAudit } from "@/db/queries";
 import { bindProviderOrderId, createPaymentRecord, isOnlinePayment } from "@/db/payments";
 import { validateCheckout, type CheckoutResult } from "@/lib/order-input-core";
@@ -147,6 +152,37 @@ async function checkout(req: NextRequest) {
   // Best-effort: the order is already committed, so a notification failure must
   // not turn a successful checkout into an error. The emitter dedupes retries.
   await recordOrderNotification({ orderId: result.order.id, kind: "order_placed" });
+
+  // Best-effort transactional email: only the verified, opted-in account address is eligible.
+  if (accountSession.account.emailVerifiedAt && accountSession.account.emailUpdatesOptIn && accountSession.account.email) {
+    try {
+      const recipient = accountSession.account.email.trim().toLowerCase();
+      const recipientHash = createHash("sha256").update(recipient, "utf8").digest("hex");
+      const [ledger] = await db.insert(customerEmailNotifications).values({
+        orderId: result.order.id,
+        kind: "order_placed",
+        dedupeKey: "order_placed",
+        recipientHash,
+        status: "sending",
+      }).onConflictDoNothing().returning({ id: customerEmailNotifications.id });
+      if (ledger) {
+        const delivery = await sendCustomerOrderEmail({
+          to: recipient,
+          orderCode: result.order.code,
+          businessName: "Marketplace",
+          title: "Order placed",
+          body: "Your order has been received. You can view its status in your Marketplace account.",
+        });
+        await db.update(customerEmailNotifications).set({
+          status: delivery.ok ? "sent" : "failed",
+          providerMessageId: delivery.ok ? delivery.messageId : null,
+          errorClass: delivery.ok ? null : delivery.errorClass,
+        }).where(eq(customerEmailNotifications.id, ledger.id));
+      }
+    } catch {
+      console.error("[orders] customer email notification failed", { orderId: result.order.id });
+    }
+  }
 
   // Phase 6 — payment lifecycle. Online methods open a PAYMENT_PENDING record
   // and the order is HELD out of the POS until the provider confirms the

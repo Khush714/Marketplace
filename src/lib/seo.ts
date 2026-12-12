@@ -45,6 +45,7 @@ export const PRIVATE_ROUTE_PREFIXES = [
 export const PUBLIC_ROUTES = [
   { path: "/", priority: 1, changeFrequency: "daily" },
   { path: "/restaurants", priority: 0.9, changeFrequency: "daily" },
+  { path: "/signup", priority: 0.6, changeFrequency: "monthly" },
   { path: LEGAL_ROUTES.contact, priority: 0.5, changeFrequency: "monthly" },
   { path: LEGAL_ROUTES.terms, priority: 0.3, changeFrequency: "yearly" },
   { path: LEGAL_ROUTES.privacy, priority: 0.3, changeFrequency: "yearly" },

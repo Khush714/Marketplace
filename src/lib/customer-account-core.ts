@@ -17,6 +17,10 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { cookieAttributes } from "@/lib/restaurant-session-core";
 
+/** Maximum accepted customer email length. */
+export const MAX_CUSTOMER_EMAIL_LENGTH = 254;
+export const CUSTOMER_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 /** Cookie carrying the authenticated account session token (HttpOnly). */
 export const CUSTOMER_ACCOUNT_SESSION_COOKIE = "crave_customer_account_session";
 
@@ -51,6 +55,13 @@ export const CUSTOMER_MAX_ADDRESSES = 20;
 
 /** Max favorites per account (MVP guardrail). */
 export const CUSTOMER_MAX_FAVORITES = 100;
+
+export function normalizeCustomerEmail(raw: unknown): string | null {
+  const email = String(raw ?? "").trim().toLowerCase();
+  return email.length > 0 && email.length <= MAX_CUSTOMER_EMAIL_LENGTH && CUSTOMER_EMAIL_PATTERN.test(email)
+    ? email
+    : null;
+}
 
 export function makeAccountSessionToken(): string {
   return randomBytes(32).toString("base64url");
@@ -244,4 +255,13 @@ export function normalizeAddressLabel(raw: unknown): "Home" | "Work" | "Other" {
 
 export function normalizeAddressText(raw: unknown): string {
   return String(raw ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
+}
+
+/** Optional saved-address pin. Anything malformed becomes null, never a guess. */
+export function normalizeAddressLatitude(raw: unknown): number | null {
+  return typeof raw === "number" && Number.isFinite(raw) && raw >= -90 && raw <= 90 ? raw : null;
+}
+
+export function normalizeAddressLongitude(raw: unknown): number | null {
+  return typeof raw === "number" && Number.isFinite(raw) && raw >= -180 && raw <= 180 ? raw : null;
 }

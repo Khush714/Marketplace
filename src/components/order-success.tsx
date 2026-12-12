@@ -39,7 +39,7 @@ export function InvoiceLink({
   className,
 }: {
   code: string;
-  token: string;
+  token?: string;
   className?: string;
 }) {
   const { toast } = useToast();
@@ -98,6 +98,7 @@ export function OrderSuccess({
   onResumePayment,
   resumingPayment,
   trackingHref,
+  token,
 }: {
   order: PublicOrder;
   /** Present only while the order is still awaiting an online payment. */
@@ -109,9 +110,12 @@ export function OrderSuccess({
    * otherwise the code+token page (`/order/<code>/track`).
    */
   trackingHref: string;
+  /** Per-order access token for invoice download. */
+  token: string | undefined;
 }) {
   const { orders } = useProfileOrders();
-  const token = orders.find((row) => row.code === order.code)?.token;
+  // Prefer token from props (passed by OrderSuccessScreen), fallback to profile lookup
+  const orderToken = token ?? orders.find((row) => row.code === order.code)?.token;
   // Only say "payment confirmed" when the server says the payment is captured.
   // A COD order is with the kitchen but unpaid; an unpaid online order is not
   // even with the kitchen yet, and claiming otherwise is the exact lie this
@@ -217,9 +221,9 @@ export function OrderSuccess({
         </span>
         <AnimatedPrice cents={order.totalCents} className="text-sm font-bold text-cream-50" />
       </div>
-      {token && (
+      {orderToken && (
         <div className="animate-rise mt-3" style={cssVars({ animationDelay: "0.9s" })}>
-          <InvoiceLink code={order.code} token={token} />
+          <InvoiceLink code={order.code} token={orderToken} />
         </div>
       )}
 

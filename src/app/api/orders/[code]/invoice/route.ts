@@ -14,20 +14,17 @@ export async function GET(req: Request, ctx: { params: Promise<{ code: string }>
   if (!(await orderAuthorized(req, code))) {
     return Response.json({ ok: false, error: "Not found" }, { status: 404 });
   }
-  const order = await getOrderByCodeForInvoice(code);
-  if (!order) return Response.json({ ok: false, error: "Not found" }, { status: 404 });
-
-  // Fetch restaurant details for GST invoice
-  const { restaurants } = await import("@/db/schema");
-  const { db } = await import("@/db/index");
-  const { eq } = await import("drizzle-orm");
-  const [restaurant] = await db.select().from(restaurants).where(eq(restaurants.id, order.restaurantId)).limit(1);
+  const result = await getOrderByCodeForInvoice(code);
+  if (!result) return Response.json({ ok: false, error: "Not found" }, { status: 404 });
+  
+  const order = result.order;
+  const restaurant = result.restaurant;
 
   const invoiceOrder = {
     code: order.code,
-    createdAt: order.createdAt.toISOString(),
+    createdAt: order.createdAt,
     restaurantName: order.restaurantName,
-    restaurantAddress: restaurant?.locality || order.restaurantSlug,
+    restaurantAddress: order.restaurantLocality,
     restaurantGstin: order.restaurantGstin || restaurant?.gstin || "Not registered",
     restaurantStateCode: order.placeOfSupplyState || restaurant?.gstStateCode || "—",
     hsnSacCode: order.hsnSacCode || "996331",

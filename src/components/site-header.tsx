@@ -9,9 +9,12 @@ import { useSearch } from "@/components/search-overlay";
 import { useCart } from "@/lib/cart";
 import { useCustomerAccountOptional } from "@/lib/customer-account";
 import { useLocation } from "@/lib/location";
+import { useDeliveryAddress } from "@/lib/delivery-address-context";
+import { addressSummary, type Address } from "@/lib/delivery-address";
 import { useProfileIdentity } from "@/lib/profile";
 import { avatarEmojiFor } from "@/lib/customer-avatar";
 import { cn } from "@/lib/domain";
+import { ReferralHeaderButton } from "@/components/referral-ui";
 
 function SearchTrigger({ className }: { className?: string }) {
   const { open } = useSearch();
@@ -39,6 +42,15 @@ function SearchTrigger({ className }: { className?: string }) {
   );
 }
 
+/** Short address for header: just label + city/pincode, max ~35 chars. */
+function shortAddress(address: Address): string {
+  const city = address.city ? address.city.trim() : "";
+  const pincode = address.pincode ? address.pincode.trim() : "";
+  const locality = [city, pincode].filter(Boolean).join(" ");
+  const label = address.label || "Home";
+  return `${label}${locality ? ` · ${locality}` : ""}`.slice(0, 35);
+}
+
 export function SiteHeader() {
   const [scrolled, setScrolled] = useState(false);
   const { itemCount, bump } = useCart();
@@ -46,7 +58,8 @@ export function SiteHeader() {
   const account = useCustomerAccountOptional();
   const signedIn = account?.status === "signedIn";
   const avatarEmoji = signedIn ? avatarEmojiFor(account?.account?.avatar) : null;
-  const { locality, detecting, notServed, openPicker } = useLocation();
+  const { locality, detecting, notServed } = useLocation();
+  const { selectedAddress, openAddressPicker } = useDeliveryAddress();
   const place = detecting ? "Detecting…" : notServed ? "Select an area" : locality.name;
 
   useEffect(() => {
@@ -55,6 +68,10 @@ export function SiteHeader() {
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
+
+  // Header display: short address or locality
+  const headerPlace = selectedAddress ? shortAddress(selectedAddress) : place;
+  const headerSub = notServed ? "Pick a delivery area" : `${locality.city} ${locality.pincode}`;
 
   return (
     <header
@@ -68,18 +85,19 @@ export function SiteHeader() {
       <div className="mx-auto flex max-w-6xl items-center gap-3 px-4 pt-2.5 md:h-16 md:gap-3 md:pt-0 lg:px-6">
         {/* Mobile row-1: location + profile */}
         <div className="flex flex-1 items-center justify-between md:hidden">
-          <button type="button" onClick={openPicker} className="flex items-center gap-1.5 press" aria-label="Change delivery location">
+          <button type="button" onClick={() => openAddressPicker()} className="flex items-center gap-1.5 press" aria-label="Change delivery address">
             <MapPin className="size-4 text-chili-400" />
             <span className="text-left">
-              <span className="block text-[13px] font-semibold leading-tight text-cream-50">
-                {place} <ChevronDown className="inline size-3 -translate-y-px text-cream-400" />
+              <span className="block text-[13px] font-semibold leading-tight text-cream-50 truncate max-w-[160px]">
+                {headerPlace} <ChevronDown className="inline size-3 -translate-y-px text-cream-400" />
               </span>
               <span className="block text-[11px] leading-tight text-cream-500">
-                {notServed ? "Pick a delivery area to browse" : `${locality.city} ${locality.pincode}`}
+                {headerSub}
               </span>
             </span>
           </button>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
+            <ReferralHeaderButton />
             <Link
               href="/orders"
               aria-label="Your orders"
@@ -111,17 +129,17 @@ export function SiteHeader() {
         </div>
         <button
           type="button"
-          onClick={openPicker}
+          onClick={() => openAddressPicker()}
           className="hidden items-center gap-1.5 rounded-full px-2 py-1.5 press md:flex"
-          aria-label="Change delivery location"
+          aria-label="Change delivery address"
         >
           <MapPin className="size-4 text-chili-400" />
           <span className="text-left leading-tight">
-            <span className="flex items-center gap-1 text-[13px] font-semibold text-cream-50">
-              {place} <ChevronDown className="size-3 text-cream-500" />
+            <span className="flex items-center gap-1 text-[13px] font-semibold text-cream-50 truncate max-w-[200px]">
+              {headerPlace} <ChevronDown className="size-3 text-cream-500" />
             </span>
             <span className="block text-[11px] text-cream-500">
-              {notServed ? "Pick a delivery area to browse" : `${locality.city} ${locality.pincode}`}
+              {headerSub}
             </span>
           </span>
         </button>
@@ -136,6 +154,7 @@ export function SiteHeader() {
             <ReceiptText className="size-[18px] text-ember-300" />
             Orders
           </Link>
+          <ReferralHeaderButton labelled />
           <NotificationBell />
           {itemCount > 0 && <HeaderCart itemCount={itemCount} bump={bump} labelled />}
           <Link

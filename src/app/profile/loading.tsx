@@ -1,0 +1,17 @@
+import { Suspense } from "react";
+
+export default function ProfileLoading() {
+  return (
+    <div className="mx-auto max-w-xl px-4 py-8 md:px-6">
+      <header className="mb-6">
+        <div className="skeleton h-8 w-32 rounded" />
+        <div className="mt-2 skeleton h-6 w-48 rounded" />
+      </header>
+      <div className="space-y-4">
+        <div className="skeleton h-16 w-full rounded-2xl" />
+        <div className="skeleton h-16 w-full rounded-2xl" />
+        <div className="skeleton h-16 w-full rounded-2xl" />
+      </div>
+    </div>
+  );
+}

@@ -66,7 +66,7 @@ test("checkout sends bounded tip and schedule choices to both preview and order"
   assert.match(checkout, /MAX_TIP_CENTS/);
   assert.match(checkout, /parseTipCents/);
   assert.match(checkout, /parseScheduledFor/);
-  assert.match(checkout, /JSON\.stringify\(\{ restaurantSlug, items, applyOffer, promoCode, tipCents, scheduledFor \}\)/);
+  assert.match(checkout, /JSON\.stringify\(\{ restaurantSlug, items, applyOffer, promoCode, tipCents, scheduledFor, inboxToken: ensureInboxToken\(\) \}\)/);
   assert.match(checkout, /tipCents,\s*\n\s*scheduledFor,/);
   assert.match(checkout, /\$\{tipCents\}\|\$\{scheduledFor\}/);
 });

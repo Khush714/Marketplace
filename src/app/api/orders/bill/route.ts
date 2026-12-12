@@ -2,10 +2,10 @@ import { NextRequest } from "next/server";
 import { computeBill } from "@/db/queries";
 import { guardWrite, readJsonBody } from "@/lib/abuse";
 import { parseScheduledFor, parseTipCents } from "@/lib/checkout-extras-core";
+import { parseOfferCode } from "@/lib/merchant-offer";
 import { isInboxToken } from "@/lib/customer-notification-copy";
 import { hashInboxToken } from "@/lib/customer-notifications";
 import { parseLoyaltyPoints } from "@/lib/loyalty-core";
-import { parseOfferCode } from "@/lib/merchant-offer";
 import { isReferralRewardCode, normalizeReferralCode, isReferralCode } from "@/lib/referral-core";
 import { sanitizeCart } from "@/lib/order-input-core";
 
@@ -26,12 +26,12 @@ export async function POST(req: NextRequest) {
     items?: unknown;
     applyOffer?: unknown;
     promoCode?: unknown;
-    referralCode?: unknown;
     tipCents?: unknown;
     scheduledFor?: unknown;
     inboxToken?: unknown;
     loyaltyPoints?: unknown;
     deliveryPincode?: unknown;
+    referralCode?: unknown;
   };
   {
     const parsed = await readJsonBody(req);
@@ -71,11 +71,6 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // Attribution is a selection like the inbox token: a malformed invite claim
-  // is dropped here, then resolved from its hash only when the order is written.
-  const referralClaim = normalizeReferralCode(body?.referralCode);
-  const referralCode = isReferralCode(referralClaim) ? referralClaim : "";
-
   const tip = parseTipCents(body?.tipCents);
   if (!tip.ok) {
     return Response.json({ ok: false, error: tip.error, code: "INVALID_TIP" }, { status: 400 });
@@ -90,23 +85,43 @@ export async function POST(req: NextRequest) {
   // passed into the bill. A friend reward needs the same token to prove it is
   // being used by the browser that earned it.
   const loyaltyPoints = parseLoyaltyPoints(body?.loyaltyPoints);
-  const needsInbox = (loyaltyPoints !== null && loyaltyPoints > 0) || (promoCode ? isReferralRewardCode(promoCode) : false);
-  if (loyaltyPoints === null || (needsInbox && !isInboxToken(body?.inboxToken))) {
+  const deliveryPincode = typeof body?.deliveryPincode === "string" ? body.deliveryPincode.trim() : "";
+  const referralCode = typeof body?.referralCode === "string" ? body.referralCode.trim().toUpperCase() : "";
+  const needsInbox = (loyaltyPoints !== null && loyaltyPoints > 0) || (promoCode ? isReferralRewardCode(promoCode) : false) || isReferralRewardCode(referralCode);
+  
+  if (loyaltyPoints === null && (loyaltyPoints !== null && loyaltyPoints > 0)) {
     return Response.json(
-      { ok: false, error: needsInbox ? "This reward needs your browser’s private code." : "Enter a valid number of reward points", code: "INVALID_LOYALTY_POINTS" },
+      { ok: false, error: "Enter a valid number of reward points", code: "INVALID_LOYALTY_POINTS" },
       { status: 400 },
     );
   }
-  const inboxHash = needsInbox ? hashInboxToken(String(body.inboxToken)) : null;
+  
+  if (needsInbox) {
+    const inboxToken = isInboxToken(body?.inboxToken) ? body.inboxToken : null;
+    if (!inboxToken) {
+      return Response.json(
+        { ok: false, error: "This reward needs your browser's private code.", code: "INBOX_TOKEN_REQUIRED" },
+        { status: 400 },
+      );
+    }
+  }
+  
+  const inboxToken = isInboxToken(body?.inboxToken) ? body.inboxToken : null;
+  const inboxHash = inboxToken ? hashInboxToken(inboxToken) : null;
 
-  const deliveryPincode = typeof body?.deliveryPincode === "string" ? body.deliveryPincode.trim() : "";
   const result = await computeBill(
     restaurantSlug,
     cart.items,
     body?.applyOffer === true,
     promoCode ?? undefined,
-    { tipCents: tip.tipCents, scheduledFor: schedule.scheduledFor, inboxHash, loyaltyPoints,
-      referralCode, deliveryPincode: deliveryPincode || undefined },
+    { 
+      tipCents: tip.tipCents, 
+      scheduledFor: schedule.scheduledFor, 
+      inboxHash, 
+      loyaltyPoints: loyaltyPoints ?? 0,
+      deliveryPincode: typeof body.deliveryPincode === "string" ? body.deliveryPincode : undefined,
+      referralCode: referralCode || undefined,
+    },
   );
   if (!result.ok) {
     // Same status mapping as POST /api/orders: an integration/outlet refusal is
@@ -119,9 +134,6 @@ export async function POST(req: NextRequest) {
   return Response.json({
     ok: true,
     bill: result.bill,
-    // Resolved redemption, not a client assertion. Zero until the balance and
-    // program rules actually allow a discount.
-    loyalty: result.loyalty,
     // The preview may charge for fewer lines than the client cart holds. Send
     // the server's dropped lines so checkout can say exactly what was removed.
     dropped: result.dropped,

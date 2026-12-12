@@ -212,6 +212,16 @@ export interface OrderDto {
   feedback: FeedbackDto;
   createdAt: string;
   status: OrderStatusDto;
+  // GST fields (Phase 11)
+  taxableValueCents: number;
+  cgstCents: number;
+  sgstCents: number;
+  igstCents: number;
+  totalGstCents: number;
+  gstRateBps: number;
+  placeOfSupplyState: string | null;
+  restaurantGstin: string | null;
+  hsnSacCode: string;
 }
 
 export interface ConnectionCodeDto {

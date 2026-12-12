@@ -575,13 +575,18 @@ export default function OrdersPage() {
                     >
                       <RefreshCcw className="size-4" /> Reorder
                     </Link>
-                    {token && (
-                      <InvoiceLink
-                        code={o.code}
-                        token={token}
-                        className="flex items-center justify-center gap-1.5 rounded-xl border border-white/12 px-3 py-2.5 text-xs font-semibold text-cream-300 transition-colors hover:bg-white/6"
-                      />
-                    )}
+                    {(() => {
+                      const hasToken = !!token;
+                      const isSignedIn = account.status === "signedIn";
+                      if (!hasToken && !isSignedIn) return null;
+                      return (
+                        <InvoiceLink
+                          code={o.code}
+                          token={hasToken ? token : undefined}
+                          className="flex items-center justify-center gap-1.5 rounded-xl border border-white/12 px-3 py-2.5 text-xs font-semibold text-cream-300 transition-colors hover:bg-white/6"
+                        />
+                      );
+                    })()}
                   </div>
                 </div>
               </li>

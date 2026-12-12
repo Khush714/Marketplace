@@ -1,6 +1,6 @@
 /**
- * The customer auth dialog is still a two-step phone OTP flow, with an optional
- * Google Sign-In button added above it. The mobile number is the only phone
+ * The customer auth dialog supports phone and email OTP flows, with an optional
+ * Google Sign-In button added above them. The mobile number is the only phone
  * identity field for sign-in; a name is collected only when creating an
  * account. These source checks keep the conditional from being widened back to
  * the sign-in path and keep Google from replacing the OTP UI.
@@ -25,31 +25,50 @@ const codeStep = source.slice(
   source.indexOf("{devCode &&")
 );
 
-const signupOnlyMarker = '{intent === "signup" && (';
+const signupOnlyMarker = 'intent === "signup" && channel === "phone"';
 
 test("sign-in phone step asks only for the mobile number", () => {
   assert.match(phoneStep, /Mobile number/);
-  assert.doesNotMatch(phoneStep, /Your name/);
-  assert.doesNotMatch(phoneStep, /autoComplete="name"/);
+  // Phone channel in sign-in only asks for mobile number
+  const phoneChannelSignIn = phoneStep.slice(
+    phoneStep.indexOf('channel === "phone"'),
+    phoneStep.indexOf('channel === "email"')
+  );
+  assert.doesNotMatch(phoneChannelSignIn, /Your name/);
+  assert.doesNotMatch(phoneChannelSignIn, /autoComplete="name"/);
 });
 
 test("sign-in OTP step does not render the name field", () => {
-  const signupIndex = codeStep.indexOf(signupOnlyMarker);
-  assert.notEqual(signupIndex, -1, "the name field must be signup-only");
-
-  const beforeSignup = codeStep.slice(0, signupIndex);
-  assert.match(beforeSignup, /Verification code/);
-  assert.doesNotMatch(beforeSignup, /Your name/);
-  assert.doesNotMatch(beforeSignup, /\(optional\)/);
+  // For sign-in, neither email nor phone channel has a name field in code step.
+  // The name field only appears inside the `intent === "signup" && channel === "phone"` block.
+  // Use the opening brace of that conditional block as the marker.
+  const signupPhoneBlockStart = codeStep.indexOf('intent === "signup" && channel === "phone" && (');
+  assert.notEqual(signupPhoneBlockStart, -1, "signup phone block marker must exist");
+  
+  const beforeSignupPhoneBlock = codeStep.slice(0, signupPhoneBlockStart);
+  assert.match(beforeSignupPhoneBlock, /Verification code/);
+  assert.doesNotMatch(beforeSignupPhoneBlock, /Your name/);
+  assert.doesNotMatch(beforeSignupPhoneBlock, /\(optional\)/);
 });
 
 test("signup OTP step still collects a required name", () => {
-  const signupIndex = codeStep.indexOf(signupOnlyMarker);
-  const signupBlock = codeStep.slice(signupIndex, codeStep.indexOf("{devCode &&"));
+  // Name field appears in both email channel (phone step) and phone channel (code step)
+  const emailSignupPhone = phoneStep.slice(
+    phoneStep.indexOf('channel === "email"'),
+    phoneStep.indexOf("{error &&")
+  );
+  assert.match(emailSignupPhone, /Your name/);
+  assert.match(emailSignupPhone, /required\b/);
+  assert.match(emailSignupPhone, /autoComplete="name"/);
 
-  assert.match(signupBlock, /Your name/);
-  assert.match(signupBlock, /required\b/);
-  assert.match(signupBlock, /autoComplete="name"/);
+  // Phone channel code step also has name field for signup
+  const phoneSignupCode = codeStep.slice(
+    codeStep.indexOf(signupOnlyMarker),
+    codeStep.indexOf("{devCode &&")
+  );
+  assert.match(phoneSignupCode, /Your name/);
+  assert.match(phoneSignupCode, /required\b/);
+  assert.match(phoneSignupCode, /autoComplete="name"/);
 });
 
 test("Google sign-in is added without removing the phone OTP fields", () => {
@@ -57,9 +76,10 @@ test("Google sign-in is added without removing the phone OTP fields", () => {
   assert.match(phoneStep, /Mobile number/);
   assert.match(codeStep, /Verification code/);
 
-  const signupIndex = codeStep.indexOf(signupOnlyMarker);
-  assert.notEqual(signupIndex, -1, "the name field must remain signup-only");
-  const signupBlock = codeStep.slice(signupIndex);
-  assert.match(signupBlock, /Your name/);
-  assert.match(signupBlock, /autoComplete="name"/);
+  const phoneSignupCode = codeStep.slice(
+    codeStep.indexOf(signupOnlyMarker),
+    codeStep.indexOf("{devCode &&")
+  );
+  assert.match(phoneSignupCode, /Your name/);
+  assert.match(phoneSignupCode, /autoComplete="name"/);
 });

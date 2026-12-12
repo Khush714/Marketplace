@@ -1,18 +1,16 @@
-import { CardGridSkeleton } from "@/components/skeletons";
+import { Suspense } from "react";
 
-export default function Loading() {
+export default function RestaurantsLoading() {
   return (
-    <div className="mx-auto max-w-6xl px-4 pb-10 pt-6 md:px-6 md:pt-7">
-      <div className="skeleton h-4 w-24" />
-      <div className="skeleton mt-3 h-9 w-72 max-w-full" />
-      <div className="skeleton mt-3 h-4 w-48" />
-      <div className="no-scrollbar mask-fade-x mt-6 flex snap-x gap-2 overflow-x-auto">
-        {Array.from({ length: 6 }, (_, i) => (
-          <div key={i} className="skeleton h-9 w-24 shrink-0 snap-start rounded-full" />
+    <div className="mx-auto max-w-6xl px-4 py-10 md:px-6">
+      <header className="mb-5">
+        <div className="skeleton h-6 w-48 rounded" />
+        <div className="mt-2 skeleton h-10 w-3/4 rounded" />
+      </header>
+      <div className="grid grid-cols-1 gap-x-5 gap-y-8 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 lg:gap-x-4 lg:gap-y-6">
+        {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
+          <div key={i} className="skeleton h-72 rounded-2xl" />
         ))}
-      </div>
-      <div className="mt-8">
-        <CardGridSkeleton />
       </div>
     </div>
   );

@@ -117,6 +117,7 @@ export function OrderSuccessScreen({ code }: { code: string }) {
         onResumePayment={unpaidOnline ? resumePayment : undefined}
         resumingPayment={starting}
         trackingHref={trackingHref}
+        token={token ?? undefined}
       />
       {payTarget && (
         <PaymentStage

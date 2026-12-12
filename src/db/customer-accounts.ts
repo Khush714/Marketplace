@@ -23,7 +23,10 @@ import {
   newChallengeExpiry,
   normalizeAccountName,
   normalizeAddressLabel,
+  normalizeAddressLatitude,
+  normalizeAddressLongitude,
   normalizeAddressText,
+  normalizeCustomerEmail,
   normalizeCustomerAvatar,
   normalizePhoneE164,
 } from "@/lib/customer-account-core";
@@ -31,6 +34,13 @@ import { normalizeOrderCode } from "@/lib/customer-session-core";
 import { makeAccessToken } from "@/lib/owner-key";
 
 /* -------------------------------- challenges ------------------------------- */
+
+export interface CreatedEmailChallenge {
+  id: number;
+  email: string;
+  purpose: string;
+  expiresAt: Date;
+}
 
 export interface CreatedChallenge {
   id: number;
@@ -62,6 +72,7 @@ export async function createCustomerAuthChallenge(opts: {
     .insert(customerAuthChallenges)
     .values({
       phoneE164,
+      channel: "phone",
       purpose,
       codeHash: opts.codeHash,
       attemptCount: 0,
@@ -76,7 +87,7 @@ export async function createCustomerAuthChallenge(opts: {
       expiresAt: customerAuthChallenges.expiresAt,
     });
   if (!row) throw new Error("CHALLENGE_CREATE_FAILED");
-  return row;
+  return { ...row, phoneE164 };
 }
 
 /**
@@ -121,6 +132,65 @@ export async function consumeChallenge(id: number): Promise<boolean> {
   return !!row;
 }
 
+/* ---------------------------- email challenges ------------------------------ */
+
+/** Create an email OTP challenge. Only the verifier hash is persisted. */
+export async function createCustomerEmailAuthChallenge(opts: {
+  email: string;
+  purpose: string;
+  codeHash: string;
+  maxAttempts?: number;
+}): Promise<CreatedEmailChallenge> {
+  const email = normalizeCustomerEmail(opts.email);
+  if (!email) throw new Error("INVALID_EMAIL");
+  const purpose = String(opts.purpose || "email_login").slice(0, 32);
+  const expiresAt = newChallengeExpiry();
+  const [row] = await db
+    .insert(customerAuthChallenges)
+    .values({
+      phoneE164: null,
+      email,
+      channel: "email",
+      purpose,
+      codeHash: opts.codeHash,
+      attemptCount: 0,
+      maxAttempts: opts.maxAttempts ?? CUSTOMER_AUTH_MAX_ATTEMPTS,
+      expiresAt,
+      consumedAt: null,
+    })
+    .returning({
+      id: customerAuthChallenges.id,
+      email: customerAuthChallenges.email,
+      purpose: customerAuthChallenges.purpose,
+      expiresAt: customerAuthChallenges.expiresAt,
+    });
+  if (!row || !row.email) throw new Error("CHALLENGE_CREATE_FAILED");
+  return { ...row, email };
+}
+
+/** Latest unconsumed email challenge; expiry/attempt checks stay in the core. */
+export async function getLatestCustomerEmailChallenge(
+  email: string,
+  purpose: string,
+): Promise<CustomerAuthChallengeRow | null> {
+  const normalized = normalizeCustomerEmail(email);
+  if (!normalized) return null;
+  const [row] = await db
+    .select()
+    .from(customerAuthChallenges)
+    .where(
+      and(
+        eq(customerAuthChallenges.email, normalized),
+        eq(customerAuthChallenges.channel, "email"),
+        eq(customerAuthChallenges.purpose, purpose),
+        isNull(customerAuthChallenges.consumedAt),
+      ),
+    )
+    .orderBy(desc(customerAuthChallenges.createdAt), desc(customerAuthChallenges.id))
+    .limit(1);
+  return row ?? null;
+}
+
 /* -------------------------------- accounts --------------------------------- */
 
 export async function getAccountByPhone(phoneE164: string): Promise<CustomerAccountRow | null> {
@@ -136,6 +206,162 @@ export async function getAccountByPhone(phoneE164: string): Promise<CustomerAcco
 
 export async function getAccountById(id: number): Promise<CustomerAccountRow | null> {
   const [row] = await db.select().from(customerAccounts).where(eq(customerAccounts.id, id)).limit(1);
+  return row ?? null;
+}
+
+/**
+ * Find or create an active account for a verified phone. On create, marks the
+ * phone verified now. Idempotent under concurrent verification for the same
+ * phone via unique index + conflict handling.
+ */
+export async function getAccountByEmail(email: string): Promise<CustomerAccountRow | null> {
+  const normalized = normalizeCustomerEmail(email);
+  if (!normalized) return null;
+  const [row] = await db
+    .select()
+    .from(customerAccounts)
+    .where(eq(customerAccounts.email, normalized))
+    .limit(1);
+  return row ?? null;
+}
+
+/**
+ * Store a mobile collected during email signup. No phone OTP was verified, so
+ * this is contact data only: `phoneVerifiedAt` stays NULL and the number never
+ * grants phone sign-in or order ownership. A number already owned by another
+ * account fails closed instead of being silently moved between customers.
+ */
+async function attachUnverifiedPhone(
+  accountId: number,
+  phone: string,
+): Promise<CustomerAccountRow | null> {
+  try {
+    const [row] = await db
+      .update(customerAccounts)
+      .set({ phoneE164: phone, phoneVerifiedAt: null, updatedAt: new Date() })
+      .where(
+        and(
+          eq(customerAccounts.id, accountId),
+          isNull(customerAccounts.phoneE164),
+          eq(customerAccounts.status, "active"),
+        ),
+      )
+      .returning();
+    return row ?? null;
+  } catch (error) {
+    if ((error as { code?: string })?.code === "23505") {
+      throw new Error("PHONE_ALREADY_REGISTERED");
+    }
+    throw error;
+  }
+}
+
+/**
+ * Find or create an account for an email whose OTP was just verified. A mobile
+ * collected at email signup is saved unverified; existing email/Google accounts
+ * are otherwise returned without touching their phone or Google identity, and a
+ * phone-only account is never silently merged by contact matching.
+ */
+export async function getOrCreateVerifiedEmailAccount(input: {
+  email: string;
+  name?: string;
+  phoneE164?: string;
+}): Promise<CustomerAccountRow> {
+  const email = normalizeCustomerEmail(input.email);
+  if (!email) throw new Error("INVALID_EMAIL");
+  const phone = input.phoneE164 ? normalizePhoneE164(input.phoneE164) : null;
+  if (input.phoneE164 && !phone) throw new Error("INVALID_PHONE");
+  const now = new Date();
+  const [inserted] = await db
+    .insert(customerAccounts)
+    .values({
+      phoneE164: phone,
+      phoneVerifiedAt: null,
+      email,
+      emailVerifiedAt: now,
+      emailUpdatesOptIn: false,
+      name: normalizeAccountName(input.name ?? ""),
+      status: "active",
+      avatar: "",
+      createdAt: now,
+      updatedAt: now,
+    })
+    .onConflictDoNothing({ target: customerAccounts.email })
+    .returning();
+  if (inserted) return inserted;
+
+  const existing = await getAccountByEmail(email);
+  if (!existing) throw new Error("ACCOUNT_CREATE_RACE");
+  if (!existing.emailVerifiedAt || existing.status !== "active") {
+    const [updated] = await db
+      .update(customerAccounts)
+      .set({
+        emailVerifiedAt: existing.emailVerifiedAt ?? now,
+        status: "active",
+        updatedAt: now,
+      })
+      .where(eq(customerAccounts.id, existing.id))
+      .returning();
+    const activated = updated ?? existing;
+    return phone && !activated.phoneE164
+      ? ((await attachUnverifiedPhone(activated.id, phone)) ?? activated)
+      : activated;
+  }
+  return phone && !existing.phoneE164
+    ? ((await attachUnverifiedPhone(existing.id, phone)) ?? existing)
+    : existing;
+}
+
+/**
+ * Verify and attach an email to an already signed-in account. The caller must
+ * have verified the OTP for this exact email. A collision with another account
+ * fails closed rather than moving an identity between customers.
+ */
+export async function verifyEmailForAccount(
+  accountId: number,
+  email: string,
+): Promise<CustomerAccountRow | null> {
+  const normalized = normalizeCustomerEmail(email);
+  if (!normalized) return null;
+  const owner = await getAccountByEmail(normalized);
+  if (owner && owner.id !== accountId) return null;
+
+  const now = new Date();
+  const [row] = await db
+    .update(customerAccounts)
+    .set({
+      email: normalized,
+      emailVerifiedAt: now,
+      emailUpdatesOptIn: true,
+      emailUpdatesOptedAt: now,
+      updatedAt: now,
+    })
+    .where(and(eq(customerAccounts.id, accountId), eq(customerAccounts.status, "active")))
+    .returning();
+  return row ?? null;
+}
+
+/** Explicit account-level preference. Never enables an unverified address. */
+export async function setEmailUpdatesOptIn(
+  accountId: number,
+  enabled: boolean,
+): Promise<CustomerAccountRow | null> {
+  const now = new Date();
+  const [row] = await db
+    .update(customerAccounts)
+    .set({
+      emailUpdatesOptIn: enabled,
+      emailUpdatesOptedAt: enabled ? now : null,
+      updatedAt: now,
+    })
+    .where(
+      and(
+        eq(customerAccounts.id, accountId),
+        eq(customerAccounts.status, "active"),
+        isNotNull(customerAccounts.emailVerifiedAt),
+      ),
+    )
+    .returning();
   return row ?? null;
 }
 
@@ -377,11 +603,15 @@ export async function listCustomerAddresses(accountId: number): Promise<Customer
 
 export async function createCustomerAddress(
   accountId: number,
-  input: { label: unknown; text: unknown; isDefault?: boolean },
+  input: { label: unknown; text: unknown; isDefault?: boolean; latitude?: unknown; longitude?: unknown },
 ): Promise<CustomerAddressRow | null> {
   const text = normalizeAddressText(input.text);
   if (!text) return null;
   const label = normalizeAddressLabel(input.label);
+  const latitude = normalizeAddressLatitude(input.latitude);
+  const longitude = normalizeAddressLongitude(input.longitude);
+  // A saved pin is only meaningful as a pair; a lone coordinate stays null.
+  const pin = latitude !== null && longitude !== null ? { latitude, longitude } : {};
   const now = new Date();
   return db.transaction(async (tx) => {
     const [{ count }] = await tx
@@ -398,7 +628,7 @@ export async function createCustomerAddress(
     }
     const [row] = await tx
       .insert(customerAddresses)
-      .values({ accountId, label, text, isDefault: makeDefault, createdAt: now, updatedAt: now })
+      .values({ accountId, label, text, ...pin, isDefault: makeDefault, createdAt: now, updatedAt: now })
       .returning();
     return row ?? null;
   });
@@ -407,7 +637,7 @@ export async function createCustomerAddress(
 export async function updateCustomerAddress(
   accountId: number,
   addressId: number,
-  patch: { label?: unknown; text?: unknown; isDefault?: boolean },
+  patch: { label?: unknown; text?: unknown; isDefault?: boolean; latitude?: unknown; longitude?: unknown },
 ): Promise<CustomerAddressRow | null> {
   const now = new Date();
   return db.transaction(async (tx) => {
@@ -417,12 +647,20 @@ export async function updateCustomerAddress(
       .where(and(eq(customerAddresses.id, addressId), eq(customerAddresses.accountId, accountId)))
       .limit(1);
     if (!existing) return null;
-    const set: { label?: string; text?: string; isDefault?: boolean; updatedAt: Date } = { updatedAt: now };
+    const set: {
+      label?: string; text?: string; isDefault?: boolean;
+      latitude?: number | null; longitude?: number | null; updatedAt: Date;
+    } = { updatedAt: now };
     if (patch.label !== undefined) set.label = normalizeAddressLabel(patch.label);
     if (patch.text !== undefined) {
       const text = normalizeAddressText(patch.text);
       if (!text) return null;
       set.text = text;
+    }
+    if (patch.latitude !== undefined || patch.longitude !== undefined) {
+      // Both coordinates move together so an address never carries half a pin.
+      set.latitude = normalizeAddressLatitude(patch.latitude);
+      set.longitude = normalizeAddressLongitude(patch.longitude);
     }
     if (patch.isDefault === true) {
       await tx

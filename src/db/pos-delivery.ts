@@ -21,6 +21,7 @@ import {
   settleCancelledOrderPayment,
 } from "@/integrations/payments/refund";
 import { recordOrderNotification } from "@/lib/customer-notifications";
+import { creditLoyaltyCompletion } from "@/db/loyalty";
 
 export const MAX_POS_DELIVERY_ATTEMPTS = 5;
 const BACKOFF_BASE_MS = 4000;
@@ -402,6 +403,7 @@ export async function applyOrderStatusTransition(opts: {
         ...(order.merchantManaged && merchantMap[mapped] ? { merchantStatus: merchantMap[mapped] as any, merchantStatusUpdatedAt: now } : {}),
       })
       .where(eq(orders.id, order.id));
+    if (mapped === "COMPLETED") await creditLoyaltyCompletion(tx, order);
     return { outcome: "applied" } as const;
   });
 

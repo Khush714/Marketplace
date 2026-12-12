@@ -264,68 +264,65 @@ export function calculateGst(
   restaurantStateCode: string | undefined | null,
   customerStateCode: string | undefined | null,
 ): BillBreakdown {
-  if (!restaurantStateCode || gstRateBps === 0) {
-    // No GST if restaurant not registered or rate is 0
+  const safeRateBps = Number.isFinite(gstRateBps) && gstRateBps > 0 ? Math.floor(gstRateBps) : 0;
+  const safeTip = Math.max(0, Math.floor(tipCents || 0));
+  // Base consideration: food + fees - discount + tip.
+  const base = bill.subtotalCents - bill.discountCents + bill.deliveryFeeCents + bill.platformFeeCents + safeTip;
+
+  if (!restaurantStateCode || safeRateBps === 0) {
+    // Not GST-configured: no GST line, total is the base amount.
     return {
       ...bill,
-      taxableValueCents: bill.totalCents + tipCents,
+      totalCents: base,
+      taxableValueCents: base,
       cgstCents: 0,
       sgstCents: 0,
       igstCents: 0,
       totalGstCents: 0,
-      gstRateBps,
-      placeOfSupplyState: restaurantStateCode ?? undefined,
+      gstRateBps: safeRateBps,
+      placeOfSupplyState: restaurantStateCode ?? customerStateCode ?? undefined,
     };
   }
 
-  const rate = gstRateBps / 10000; // e.g., 500 bps = 0.05 = 5%
-
-  // Taxable value = subtotal - discount + deliveryFee + platformFee + tip
-  // (all the amounts that constitute the consideration for the supply)
-  const taxableValueInclusive = bill.subtotalCents - bill.discountCents + bill.deliveryFeeCents + bill.platformFeeCents + tipCents;
-
+  const rate = safeRateBps / 10000; // 500 bps = 5%
   let taxableValueCents: number;
   let totalGstCents: number;
-
+  let totalCents: number;
   if (gstInclusive) {
-    // Prices include GST: taxableValue = inclusiveAmount / (1 + rate)
-    // GST = inclusiveAmount - taxableValue
-    taxableValueCents = Math.round(taxableValueInclusive / (1 + rate));
-    totalGstCents = taxableValueInclusive - taxableValueCents;
+    // Prices already include GST: extract GST; charged total stays the same.
+    taxableValueCents = Math.round(base / (1 + rate));
+    totalGstCents = base - taxableValueCents;
+    totalCents = base;
   } else {
-    // Prices are GST-exclusive: taxableValue = sum of line amounts
-    // GST = taxableValue * rate
-    taxableValueCents = taxableValueInclusive;
+    // GST-exclusive: add GST on top of the charged amount.
+    taxableValueCents = base;
     totalGstCents = Math.round(taxableValueCents * rate);
+    totalCents = taxableValueCents + totalGstCents;
   }
 
-  // Determine intra-state (CGST+SGST) vs inter-state (IGST)
-  // Place of supply for restaurant services = location of restaurant (supplier)
-  // For B2C food delivery, typically intra-state
-  const isIntraState = restaurantStateCode === customerStateCode;
-
+  // Place of supply defaults to supplier location for restaurant service.
+  // If customer state is unknown, treat as intra-state for a stable split.
+  const isIntraState = !customerStateCode || restaurantStateCode === customerStateCode;
   let cgstCents = 0;
   let sgstCents = 0;
   let igstCents = 0;
-
   if (isIntraState) {
-    // Intra-state: CGST + SGST (split equally)
     cgstCents = Math.round(totalGstCents / 2);
-    sgstCents = totalGstCents - cgstCents; // handle odd paise
+    sgstCents = totalGstCents - cgstCents;
   } else {
-    // Inter-state: IGST
     igstCents = totalGstCents;
   }
 
   return {
     ...bill,
+    totalCents,
     taxableValueCents,
     cgstCents,
     sgstCents,
     igstCents,
     totalGstCents,
-    gstRateBps,
-    placeOfSupplyState: restaurantStateCode,
+    gstRateBps: safeRateBps,
+    placeOfSupplyState: customerStateCode ?? restaurantStateCode,
   };
 }
 

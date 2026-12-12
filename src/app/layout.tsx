@@ -1,11 +1,16 @@
 import type { Metadata, Viewport } from "next";
 import { Bricolage_Grotesque, Inter } from "next/font/google";
 import type { ReactNode } from "react";
+import { Suspense } from "react";
 import { Ambient } from "@/components/ambient";
 import { AppShell } from "@/components/app-shell";
 import { Providers } from "@/components/providers";
 import { appOrigin } from "@/lib/app-url";
 import "./globals.css";
+
+function SuspenseFallback() {
+  return <div className="fixed inset-0 bg-void flex items-center justify-center" />;
+}
 
 /* Fonts are self-hosted by `next/font`, which replaces the two `<link>`s this
    used to hand-roll in `<head>`.
@@ -110,10 +115,12 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en" className={`js ${inter.variable} ${display.variable}`}>
       <body className="bg-void font-sans text-cream-50">
-        <Providers>
-          <Ambient />
-          <AppShell>{children}</AppShell>
-        </Providers>
+        <Suspense fallback={<SuspenseFallback />}>
+          <Providers>
+            <Ambient />
+            <AppShell>{children}</AppShell>
+          </Providers>
+        </Suspense>
       </body>
     </html>
   );
