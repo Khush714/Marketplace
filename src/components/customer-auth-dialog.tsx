@@ -21,7 +21,6 @@ import { cn } from "@/lib/domain";
 const ease = [0.22, 1, 0.36, 1] as const;
 
 type Step = "phone" | "code";
-type AuthChannel = "email" | "phone";
 type AuthIntent = "signin" | "signup";
 
 interface Props {
@@ -56,9 +55,6 @@ export function CustomerAuthDialog({
   const { clearOrders } = useProfileOrders();
   const [intent, setIntent] = useState<AuthIntent>(initialIntent);
   const [step, setStep] = useState<Step>("phone");
-  const [channel, setChannel] = useState<AuthChannel>("email");
-  const [email, setEmail] = useState("");
-  const [signupMobile, setSignupMobile] = useState("");
   const [phone, setPhone] = useState("");
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
@@ -71,7 +67,6 @@ export function CustomerAuthDialog({
   const [resendIn, setResendIn] = useState(0);
   const panelRef = useRef<HTMLDivElement>(null);
   const phoneRef = useRef<HTMLInputElement>(null);
-  const emailRef = useRef<HTMLInputElement>(null);
   const codeRef = useRef<HTMLInputElement>(null);
 
   // Prefill/reset when opened.
@@ -80,7 +75,6 @@ export function CustomerAuthDialog({
     // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional dialog reset on open
     setIntent(initialIntent);
     setStep("phone");
-    setChannel("email");
     setCode("");
     setError(null);
     setGoogleError(null);
@@ -97,14 +91,10 @@ export function CustomerAuthDialog({
     } else if (!name && identity.name) {
       setName(identity.name);
     }
+    const t = window.setTimeout(() => phoneRef.current?.focus(), 50);
+    return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initialIntent]);
-
-  useEffect(() => {
-    if (!open || step !== "phone") return;
-    const t = window.setTimeout(() => (channel === "email" ? emailRef.current : phoneRef.current)?.focus(), 50);
-    return () => window.clearTimeout(t);
-  }, [open, channel, step]);
 
   // Google Sign-In is optional; availability comes from the server. The async
   // fetch keeps state updates out of the synchronous effect body.
@@ -169,7 +159,7 @@ export function CustomerAuthDialog({
     setBusy(true);
     setError(null);
     setDevCode(null);
-    const res = channel === "email" ? await account.startEmailAuth(email, intent) : await account.startAuth(phone, intent);
+    const res = await account.startAuth(phone, intent);
     setBusy(false);
     if (!res.ok) {
       if (res.code === "ALREADY_REGISTERED") {
@@ -198,7 +188,7 @@ export function CustomerAuthDialog({
     if (busy) return;
     setBusy(true);
     setError(null);
-    const res = channel === "email" ? await account.verifyEmailAuth({ email, code, name, phone: intent === "signup" ? signupMobile : undefined, intent }) : await account.verifyAuth({ phone, code, name, intent });
+    const res = await account.verifyAuth({ phone, code, name, intent });
     setBusy(false);
     if (!res.ok) {
       if (res.code === "ALREADY_REGISTERED") {
@@ -246,8 +236,6 @@ export function CustomerAuthDialog({
     onSignedIn?.();
     onClose();
   };
-
-  const nameField = intent === "signup";
 
   if (typeof document === "undefined") return null;
 
@@ -378,47 +366,28 @@ export function CustomerAuthDialog({
                       <Feature icon={Sparkles} title={intent === "signup" ? "Create account" : "Welcome back"} text={intent === "signup" ? "New to Crave." : "Sign in securely."} />
                     </div>
 
-                    <div className="grid grid-cols-2 gap-1 rounded-xl bg-black/25 p-1">
-                      <button type="button" onClick={() => { setChannel("email"); setError(null); }} className={cn("rounded-lg px-3 py-2.5 text-sm font-semibold", channel === "email" ? "bg-white/12 text-cream-50" : "text-cream-400")}>Email</button>
-                      <button type="button" onClick={() => { setChannel("phone"); setError(null); }} className={cn("rounded-lg px-3 py-2.5 text-sm font-semibold", channel === "phone" ? "bg-white/12 text-cream-50" : "text-cream-400")}>Phone</button>
-                    </div>
-
-                    {channel === "email" ? (
-                      <>
-                        <label className="block">
-                          <span className="mb-1.5 block text-xs font-bold uppercase tracking-[0.14em] text-cream-500">Email address</span>
-                          <input ref={emailRef} type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" required className="w-full rounded-2xl border border-white/10 bg-black/30 px-4 py-3.5 text-sm text-cream-50 placeholder:text-cream-600 focus:border-ember-400/60 focus:outline-none focus:ring-2 focus:ring-ember-400/15" />
-                        </label>
-                        {nameField && (
-                          <>
-                            <label className="block">
-                              <span className="mb-1.5 block text-xs font-bold uppercase tracking-[0.14em] text-cream-500">Your name</span>
-                              <input value={name} onChange={(e) => setName(e.target.value)} placeholder="How should we call you?" autoComplete="name" required className="w-full rounded-2xl border border-white/10 bg-black/30 px-4 py-3.5 text-sm text-cream-50 placeholder:text-cream-600 focus:border-ember-400/60 focus:outline-none focus:ring-2 focus:ring-ember-400/15" />
-                            </label>
-                            <label className="block">
-                              <span className="mb-1.5 block text-xs font-bold uppercase tracking-[0.14em] text-cream-500">Mobile number{" "}</span>
-                              <input value={signupMobile} onChange={(e) => setSignupMobile(e.target.value)} placeholder="+91 98765 43210" inputMode="tel" autoComplete="tel" required className="w-full rounded-2xl border border-white/10 bg-black/30 px-4 py-3.5 text-sm text-cream-50 placeholder:text-cream-600 focus:border-ember-400/60 focus:outline-none focus:ring-2 focus:ring-ember-400/15" />
-                            </label>
-                            <p className="text-xs leading-relaxed text-cream-500">No OTP is sent to mobile — your code goes to your email. Your mobile number will be saved to your account. No OTP is sent to it.</p>
-                          </>
-                        )}
-                      </>
-                    ) : (
-                      <label className="block">
-                        <span className="mb-1.5 block text-xs font-bold uppercase tracking-[0.14em] text-cream-500">Mobile number</span>
-                        <div className="relative">
-                          <Phone className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-cream-500" />
-                          <input ref={phoneRef} value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+91 98765 43210" inputMode="tel" autoComplete="tel" className="w-full rounded-2xl border border-white/10 bg-black/30 py-3.5 pl-11 pr-4 text-sm text-cream-50 placeholder:text-cream-600 focus:border-ember-400/60 focus:outline-none focus:ring-2 focus:ring-ember-400/15" />
-                        </div>
-                      </label>
-                    )}
+                    <label className="block">
+                      <span className="mb-1.5 block text-xs font-bold uppercase tracking-[0.14em] text-cream-500">Mobile number</span>
+                      <div className="relative">
+                        <Phone className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-cream-500" />
+                        <input
+                          ref={phoneRef}
+                          value={phone}
+                          onChange={(e) => setPhone(e.target.value)}
+                          placeholder="+91 98765 43210"
+                          inputMode="tel"
+                          autoComplete="tel"
+                          className="w-full rounded-2xl border border-white/10 bg-black/30 py-3.5 pl-11 pr-4 text-sm text-cream-50 placeholder:text-cream-600 focus:border-ember-400/60 focus:outline-none focus:ring-2 focus:ring-ember-400/15"
+                        />
+                      </div>
+                    </label>
 
                     {error && <ErrorBox message={error} />}
                     {googleError && <ErrorBox message={googleError} />}
 
                     <button
                       type="submit"
-                      disabled={busy || (channel === "email" ? !email.trim() || (intent === "signup" && (!name.trim() || !signupMobile.trim())) : !phone.trim())}
+                      disabled={busy || !phone.trim()}
                       className="press inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-b from-ember-400 to-chili-600 px-5 py-3.5 text-sm font-bold text-white shadow-glow disabled:opacity-50"
                     >
                       {busy ? <LoaderCircle className="size-4 animate-spin-slow" /> : <ArrowRight className="size-4" />}
@@ -442,7 +411,7 @@ export function CustomerAuthDialog({
                   >
                     <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
                       <p className="text-sm font-semibold text-cream-100">
-                        Code sent to <span className="text-ember-300">{channel === "email" ? email.trim() : phone.trim() || "your number"}</span>
+                        Code sent to <span className="text-ember-300">{phone.trim() || "your number"}</span>
                       </p>
                       <p className="mt-1 text-xs text-cream-500">
                         {intent === "signup"
@@ -451,7 +420,7 @@ export function CustomerAuthDialog({
                       </p>
                     </div>
 
-                    <div className={cn("grid gap-3", intent === "signup" && channel === "phone" && "sm:grid-cols-2")}>
+                    <div className={cn("grid gap-3", intent === "signup" && "sm:grid-cols-2")}>
                       <label className="block">
                         <span className="mb-1.5 block text-xs font-bold uppercase tracking-[0.14em] text-cream-500">Verification code</span>
                         <input
@@ -464,7 +433,7 @@ export function CustomerAuthDialog({
                           className="w-full rounded-2xl border border-white/10 bg-black/30 px-4 py-3.5 text-center font-mono text-lg font-bold tracking-[0.35em] text-cream-50 placeholder:tracking-normal placeholder:text-cream-600 focus:border-ember-400/60 focus:outline-none focus:ring-2 focus:ring-ember-400/15"
                         />
                       </label>
-                      {intent === "signup" && channel === "phone" && (
+                      {intent === "signup" && (
                         <label className="block">
                           <span className="mb-1.5 block text-xs font-bold uppercase tracking-[0.14em] text-cream-500">
                             Your name{" "}
@@ -494,7 +463,7 @@ export function CustomerAuthDialog({
                     <div className="flex flex-col gap-2.5 sm:flex-row">
                       <button
                         type="submit"
-                        disabled={busy || code.trim().length < 4 || (intent === "signup" && channel === "phone" && !name.trim())}
+                        disabled={busy || code.trim().length < 4 || (intent === "signup" && !name.trim())}
                         className="press inline-flex flex-1 items-center justify-center gap-2 rounded-2xl bg-gradient-to-b from-ember-400 to-chili-600 px-5 py-3.5 text-sm font-bold text-white shadow-glow disabled:opacity-50"
                       >
                         {busy ? <LoaderCircle className="size-4 animate-spin-slow" /> : <Check className="size-4" />}

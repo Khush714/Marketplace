@@ -3,8 +3,6 @@ import { randomBytes } from "node:crypto";
 import { and, asc, desc, eq, gt, gte, ilike, inArray, isNotNull, isNull, lt, lte, ne, or, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { db } from "@/db";
 import { findRedeemableMerchantOffer } from "@/db/merchant-offers";
-import { claimRewardForOrder, findReferralRewardOfferForPreview, ReferralError } from "@/db/referral-service";
-import { isReferralRewardCode, type ReferralScope } from "@/lib/referral-core";
 import { publicRatingSql, publicRestaurantColumns } from "@/db/public-rating";
 import { externalOrderIdFor } from "@/db/pos-delivery";
 import {
@@ -3188,7 +3186,7 @@ export async function computeBill(
   items: CartLineSubmit[],
   applyOffer = false,
   promoCode?: string,
-  extras: { tipCents?: number; scheduledFor?: string; inboxHash?: string | null } = {},
+  extras: { tipCents?: number; scheduledFor?: string } = {},
 ): Promise<
   | {
       ok: true;
@@ -3198,7 +3196,6 @@ export async function computeBill(
       /** The resolved Merchant App promotion, when a code was selected. */
       promo?: PublicMerchantOffer | null;
       promoCode?: string | null;
-      referralReward?: { offerId: string; scope: ReferralScope };
       lines: {
         menuItem: typeof menuItems.$inferSelect;
         quantity: number;
@@ -3369,29 +3366,6 @@ export async function computeBill(
   // never a second discount stacked on top of it. Re-resolve the row by the
   // restaurant AND the canonical code, then re-price from that row's rules; a
   // client can no more name the percentage than it can name the total.
-  if (isReferralRewardCode(normalizedPromo)) {
-    const reward = await findReferralRewardOfferForPreview({
-      restaurantId: r.id,
-      code: normalizedPromo,
-      inboxHash: extras.inboxHash ?? null,
-    });
-    const evaluated = evaluateMerchantOffer(reward.offer, reward.redemptions, subtotal);
-    if (!evaluated.ok) return { ok: false, error: evaluated.error, code: evaluated.code };
-    const promo = publicMerchantOfferDto(reward.offer, reward.redemptions);
-    return {
-      ok: true,
-      restaurant: r,
-      offer: promo.title,
-      offerAvailable: true,
-      promo,
-      promoCode: normalizedPromo,
-      referralReward: { offerId: reward.offer.id, scope: reward.scope },
-      lines,
-      bill: withTip(billWithMerchantOffer(bill, evaluated.discountCents), tip.tipCents),
-      dropped,
-    };
-  }
-
   const found = await findRedeemableMerchantOffer(r.id, normalizedPromo);
   if (!found) {
     return { ok: false, error: "That offer is not available for this restaurant", code: "PROMO_NOT_FOUND" };
@@ -3549,7 +3523,7 @@ export async function createOrder(
     input.items,
     input.applyOffer === true,
     input.promoCode,
-    { tipCents: input.tipCents, scheduledFor: input.scheduledFor, inboxHash: input.customerInboxHash ?? null },
+    { tipCents: input.tipCents, scheduledFor: input.scheduledFor },
   );
   if (!computed.ok) return { ok: false, error: computed.error, code: computed.code };
   const parsedTip = parseTipCents(input.tipCents);
@@ -3669,22 +3643,11 @@ export async function createOrder(
           .set({ externalOrderId: externalOrderIdFor(row.id) })
           .where(eq(orders.id, row.id));
       }
-      if (computed.referralReward && computed.promoCode) {
-        await claimRewardForOrder(tx, {
-          restaurantId: r.id,
-          offerId: computed.referralReward.offerId,
-          code: computed.promoCode,
-          inboxHash: input.customerInboxHash ?? null,
-          scope: computed.referralReward.scope,
-          orderId: row.id,
-        });
-      }
       return row;
     });
 
     return { ok: true, order: toOrderDto(created), trackingToken };
   } catch (e) {
-    if (e instanceof ReferralError) return { ok: false, error: e.message, code: e.code };
     if (e instanceof StockUnavailable) {
       return { ok: false, error: e.message, code: "INSUFFICIENT_STOCK" };
     }

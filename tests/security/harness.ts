@@ -905,7 +905,7 @@ export async function prepare(): Promise<{ ok: boolean; reason?: string }> {
   }
   const buildIdPath = path.join(ROOT, ".next", "BUILD_ID");
   if (!existsSync(buildIdPath) || buildIsStale(buildIdPath)) {
-    const built = await runNode([nextBin, "build"], { DATABASE_URL: TEST_DATABASE_URL });
+    const built = await runNode([nextBin, "build"], {});
     if (!built.ok) {
       prepared = { ok: false, reason: `next build failed: ${built.log}` };
       return prepared;

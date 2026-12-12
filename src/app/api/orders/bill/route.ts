@@ -3,8 +3,6 @@ import { computeBill } from "@/db/queries";
 import { guardWrite, readJsonBody } from "@/lib/abuse";
 import { parseScheduledFor, parseTipCents } from "@/lib/checkout-extras-core";
 import { parseOfferCode } from "@/lib/merchant-offer";
-import { isInboxToken } from "@/lib/customer-notification-copy";
-import { hashInboxToken } from "@/lib/customer-notifications";
 import { sanitizeCart } from "@/lib/order-input-core";
 
 export const dynamic = "force-dynamic";
@@ -26,7 +24,6 @@ export async function POST(req: NextRequest) {
     promoCode?: unknown;
     tipCents?: unknown;
     scheduledFor?: unknown;
-    inboxToken?: unknown;
   };
   {
     const parsed = await readJsonBody(req);
@@ -75,15 +72,12 @@ export async function POST(req: NextRequest) {
     return Response.json({ ok: false, error: schedule.error, code: "INVALID_SCHEDULE" }, { status: 400 });
   }
 
-  const inboxToken = isInboxToken(body?.inboxToken) ? body.inboxToken : null;
-  const inboxHash = inboxToken ? hashInboxToken(inboxToken) : null;
-
   const result = await computeBill(
     restaurantSlug,
     cart.items,
     body?.applyOffer === true,
     promoCode ?? undefined,
-    { tipCents: tip.tipCents, scheduledFor: schedule.scheduledFor, inboxHash },
+    { tipCents: tip.tipCents, scheduledFor: schedule.scheduledFor },
   );
   if (!result.ok) {
     // Same status mapping as POST /api/orders: an integration/outlet refusal is

@@ -34,8 +34,6 @@ import { ensureInboxToken } from "@/lib/customer-notification-copy";
 import {
   addressForOrder,
   addressSummary,
-  DELIVERY_ADDRESS_CHANGED_EVENT,
-  SELECTED_ADDRESS_STORAGE_KEY,
   loadSelectedAddressId,
   persistSelectedAddressId,
   type Address,
@@ -43,8 +41,6 @@ import {
 } from "@/lib/delivery-address";
 import { AnimatedPrice } from "@/components/motion-primitives";
 import { CustomerAuthDialog } from "@/components/customer-auth-dialog";
-import { useReferrals } from "@/components/referral-ui";
-import { isReferralRewardCode } from "@/lib/referral-core";
 import { PaymentStage } from "@/components/payment-stage";
 import {
   MAX_SCHEDULE_DAYS,
@@ -95,7 +91,7 @@ interface PlacedOrder {
 }
 
 /**
- * Cart â†’ wire lines. `priceCents` is a client-held snapshot (the server flags a
+ * Cart → wire lines. `priceCents` is a client-held snapshot (the server flags a
  * mismatch as stale rather than trusting it) and each modifier rides its
  * optionId, which is all computeBill needs to re-resolve the real price.
  */
@@ -172,7 +168,7 @@ interface BillPreviewState {
 
 /**
  * The bill route answers with structured errors (an expired code, a code that
- * belongs to another kitchen, â€¦). Returning the full body rather than collapsing
+ * belongs to another kitchen, …). Returning the full body rather than collapsing
  * a refusal to `null` is what lets the offer picker explain why a selection did
  * not take instead of silently charging the undiscounted total.
  */
@@ -199,10 +195,8 @@ function scheduleInputToIso(raw: string): string {
 
 export default function CheckoutPage() {
   const cart = useCart();
-  const referrals = useReferrals();
-  const selectedReferralReward = referrals.selectedReward(cart.restaurantSlug);
   const availability = useMenuAvailability(cart.restaurantSlug);
-  // Checkout needs identity, hydration and the order-slot write â€” and nothing
+  // Checkout needs identity, hydration and the order-slot write — and nothing
   // else. Reading the whole profile used to make a favorite tap or a saved
   // search re-render the entire payment form.
   const identity = useProfileIdentity();
@@ -233,7 +227,7 @@ export default function CheckoutPage() {
   const [customTipRupees, setCustomTipRupees] = useState("");
   const [scheduleInput, setScheduleInput] = useState("");
   /**
-   * DPDP Act 2023 Â§5â€“6 / IT Act Â§43A: the notice must be given and consent
+   * DPDP Act 2023 §5–6 / IT Act §43A: the notice must be given and consent
    * obtained by affirmative action. An unchecked box that merely links the
    * policies is not consent, so this gates order placement rather than sitting
    * beside it.
@@ -252,7 +246,7 @@ export default function CheckoutPage() {
    */
   const [billState, setBillState] = useState<BillPreviewState | null>(null);
   const [billLoading, setBillLoading] = useState(false);
-  /** Offers are opt-in by default â€” a customer must tick the box to use one. */
+  /** Offers are opt-in by default — a customer must tick the box to use one. */
   const [applyOffer, setApplyOffer] = useState(false);
   /** Merchant App promotions for this listing, published by the kitchen. */
   const [merchantOffers, setMerchantOffers] = useState<PublicMerchantOffer[]>([]);
@@ -265,7 +259,7 @@ export default function CheckoutPage() {
   const [payTarget, setPayTarget] = useState<PaymentTarget | null>(null);
   const [redirectIn, setRedirectIn] = useState<number | null>(null);
   /**
-   * The Phase 6 bearer token the order was minted â€” kept alongside `payTarget`
+   * The Phase 6 bearer token the order was minted — kept alongside `payTarget`
    * here because `PaymentTarget` is shared with the payment stage and doesn't
    * carry it. It rides onto the placed-order state on every success path.
    */
@@ -284,33 +278,6 @@ export default function CheckoutPage() {
     const local = profile.addresses.filter((a) => !seen.has(`${a.label}::${a.text}`.toLowerCase()));
     return [...accountAddresses, ...local];
   }, [accountAddresses, profile.addresses]);
-  /** Align the header locality with a newly chosen, pinned address. */
-  const applyAddressLocality = useCallback((address: Address) => {
-    const point = pointFromAddress(address);
-    const key = point ? localityKeyForPoint(point) : undefined;
-    setDeliveryLocalityKey(key ?? null);
-    if (key) setLocality(key);
-  }, [setLocality]);
-
-  useEffect(() => {
-    const syncAddress = (id: string | null) => {
-      setAddressId(id);
-      const next = id ? allAddresses.find((address) => address.id === id) : null;
-      if (next) applyAddressLocality(next);
-    };
-    const onAddressChanged = (event: Event) => {
-      syncAddress((event as CustomEvent<string | null>).detail ?? loadSelectedAddressId());
-    };
-    const onStorageChanged = (event: StorageEvent) => {
-      if (event.key === SELECTED_ADDRESS_STORAGE_KEY) syncAddress(loadSelectedAddressId());
-    };
-    window.addEventListener(DELIVERY_ADDRESS_CHANGED_EVENT, onAddressChanged);
-    window.addEventListener("storage", onStorageChanged);
-    return () => {
-      window.removeEventListener(DELIVERY_ADDRESS_CHANGED_EVENT, onAddressChanged);
-      window.removeEventListener("storage", onStorageChanged);
-    };
-  }, [allAddresses, applyAddressLocality]);
 
   const cartPayload = useMemo(() => cartLines(cart.items), [cart.items]);
   const parsedTip = parseTipCents(
@@ -332,7 +299,7 @@ export default function CheckoutPage() {
         const res = await fetch("/api/orders/bill", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ restaurantSlug, items, applyOffer, promoCode, tipCents, scheduledFor, inboxToken: ensureInboxToken() }),
+          body: JSON.stringify({ restaurantSlug, items, applyOffer, promoCode, tipCents, scheduledFor }),
         });
         return (await res.json()) as BillPreview;
       } catch {
@@ -538,21 +505,6 @@ export default function CheckoutPage() {
     void startCheckoutRef.current();
   }, [pendingCheckout, authOpen, accountAuth.status]);
 
-  const selectPromo = useCallback((code: string) => {
-    setPromoCode(code);
-    setPromoInput(code);
-    setPromoInputError(null);
-    // Only one discount per order. A promo selection replaces the legacy flag;
-    // ticking the legacy offer below clears the promo instead.
-    setApplyOffer(false);
-    if (!isReferralRewardCode(code)) referrals.clearReward(cart.restaurantSlug);
-  }, [referrals, cart.restaurantSlug]);
-
-  useEffect(() => {
-    if (selectedReferralReward && isReferralRewardCode(selectedReferralReward) && promoCode !== selectedReferralReward) {
-      selectPromo(selectedReferralReward);
-    }
-  }, [selectedReferralReward, promoCode, selectPromo]);
   if (!cart.hydrated || !profile.hydrated) {
     return (
       <div className="mx-auto max-w-5xl px-4 pb-10 pt-8 md:px-6">
@@ -567,7 +519,7 @@ export default function CheckoutPage() {
   }
 
   // An online order clears the cart before payment is taken, so an empty cart is
-  // NOT the end of checkout â€” a pending `payTarget` still owes the customer a
+  // NOT the end of checkout — a pending `payTarget` still owes the customer a
   // payment stage. Without this, the empty state returned early and
   // <PaymentStage> below never mounted: Razorpay never opened, no capture
   // webhook arrived, and the order stayed held at PAYMENT_PENDING forever.
@@ -578,7 +530,7 @@ export default function CheckoutPage() {
           <TriangleAlert className="size-6" />
         </span>
         <h1 className="mt-4 font-display text-2xl font-bold text-cream-50">Nothing to check out yet</h1>
-        <p className="mt-1.5 text-sm text-cream-500">Your cart is empty â€” add a dish or two first.</p>
+        <p className="mt-1.5 text-sm text-cream-500">Your cart is empty — add a dish or two first.</p>
         <Link
           href="/restaurants"
           className="press mt-6 inline-flex items-center gap-2 rounded-full bg-gradient-to-b from-ember-400 to-chili-600 px-6 py-3 text-sm font-bold text-white shadow-glow"
@@ -622,12 +574,19 @@ export default function CheckoutPage() {
     billError,
   );
 
+  const selectPromo = (code: string) => {
+    setPromoCode(code);
+    setPromoInput(code);
+    setPromoInputError(null);
+    // Only one discount per order. A promo selection replaces the legacy flag;
+    // ticking the legacy offer below clears the promo instead.
+    setApplyOffer(false);
+  };
 
   const clearPromo = () => {
     setPromoCode("");
     setPromoInput("");
     setPromoInputError(null);
-    referrals.clearReward(cart.restaurantSlug);
   };
 
   const applyTypedPromo = () => {
@@ -639,7 +598,13 @@ export default function CheckoutPage() {
     selectPromo(parsed);
   };
 
-
+  /** Align the header locality with a newly chosen, pinned address. */
+  const applyAddressLocality = (address: Address) => {
+    const point = pointFromAddress(address);
+    const key = point ? localityKeyForPoint(point) : undefined;
+    setDeliveryLocalityKey(key ?? null);
+    if (key) setLocality(key);
+  };
 
   /** `location` opens the picker straight into the add-address flow. */
   const openAddressPicker = (mode: AddressPickerMode = "list") => {
@@ -669,12 +634,6 @@ export default function CheckoutPage() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ label: saved.label || "Other", text: saved.text }),
           });
-          const data = (await res.json().catch(() => null)) as { ok?: boolean; address?: { id?: string | number } } | null;
-          if (res.ok && data?.ok && data.address?.id !== undefined) {
-            const accountId = String(data.address.id);
-            setAddressId(accountId);
-            persistSelectedAddressId(accountId);
-          }
           if (res.ok) await refreshAccountAddresses();
         } catch {
           /* The local address is already saved; the account copy is best-effort. */
@@ -802,7 +761,7 @@ export default function CheckoutPage() {
         /* best-effort session migration */
       });
       cart.clear();
-      toast("Order placed", { sub: `${data.order.restaurantName} Â· ${code}` });
+      toast("Order placed", { sub: `${data.order.restaurantName} · ${code}` });
 
       if (choice === "cod") {
         setPlaced({ code, restaurantName: data.order.restaurantName, paid: false, method: "cod", trackingToken: trackingToken ?? undefined });
@@ -950,7 +909,7 @@ export default function CheckoutPage() {
       </Link>
       <h1 className="mt-4 font-display text-3xl font-bold tracking-tight text-cream-50 md:text-4xl">Checkout</h1>
       <p className="mt-1 text-sm text-cream-500">
-        From <span className="font-semibold text-cream-300">{cart.restaurantName}</span> Â· arrives in ~30 min
+        From <span className="font-semibold text-cream-300">{cart.restaurantName}</span> · arrives in ~30 min
       </p>
 
       <div className="mt-6 grid gap-5 md:mt-5 lg:grid-cols-[1fr_340px] lg:gap-6">
@@ -1168,7 +1127,7 @@ export default function CheckoutPage() {
             )}
             {canPlace && accountAuth.status !== "signedIn" && accountAuth.status !== "loading" && (
               <p className="mt-2 flex items-center gap-1.5 text-xs text-ember-300">
-                <ShieldCheck className="size-3.5" /> Youâ€™ll sign in or create an account when you place your order.
+                <ShieldCheck className="size-3.5" /> You’ll sign in or create an account when you place your order.
               </p>
             )}
           </Section>
@@ -1293,11 +1252,11 @@ export default function CheckoutPage() {
                       {i.modifiers?.length ? (
                         <span className="mt-0.5 block text-[11px] leading-snug text-cream-500">
                           {i.modifiers
-                            .map((m) => `${m.quantity > 1 ? `${m.quantity}Ã— ` : ""}${m.name}`)
+                            .map((m) => `${m.quantity > 1 ? `${m.quantity}× ` : ""}${m.name}`)
                             .join(", ")}
                         </span>
                       ) : null}
-                      <span className="text-xs text-cream-500">Ã— {i.quantity}</span>
+                      <span className="text-xs text-cream-500">× {i.quantity}</span>
                     </span>
                     <span className="shrink-0 text-[13px] font-semibold text-cream-50 tabular-nums">
                       {formatINR(i.priceCents * i.quantity + cartModifierTotalCents(i))}
@@ -1319,7 +1278,7 @@ export default function CheckoutPage() {
         </aside>
       </div>
 
-      {/* mobile sticky place order â€” portalled out of the animated route wrapper */}
+      {/* mobile sticky place order — portalled out of the animated route wrapper */}
       {portalHost &&
         createPortal(
           <div className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-void/85 p-4 backdrop-blur-xl lg:hidden" style={{ paddingBottom: "max(1rem, env(safe-area-inset-bottom))" }}>
@@ -1463,7 +1422,7 @@ function OfferPicker({
       {error && <p className="text-xs font-medium text-chili-300">{error}</p>}
 
       {loading ? (
-        <p className="text-xs text-cream-500">Loading this kitchen&apos;s offersâ€¦</p>
+        <p className="text-xs text-cream-500">Loading this kitchen&apos;s offers…</p>
       ) : offers.length === 0 ? (
         <p className="text-xs text-cream-500">This kitchen has not published any offers.</p>
       ) : (
@@ -1690,8 +1649,8 @@ function CheckoutSummary({
           {cart.items
             .map((i) => {
               const extras = i.modifiers?.length ? ` (${i.modifiers.map((m) => m.name).join(", ")})` : "";
-              const soldOut = unavailableNames.includes(i.name) ? " â€” sold out" : "";
-              return `${i.quantity}Ã— ${i.name}${extras}${soldOut}`;
+              const soldOut = unavailableNames.includes(i.name) ? " — sold out" : "";
+              return `${i.quantity}× ${i.name}${extras}${soldOut}`;
             })
             .join(", ")}
         </p>
@@ -1707,7 +1666,7 @@ function CheckoutSummary({
               <BadgePercent className="size-3.5" />
               {promoCode ? `Offer ${promoCode}` : "Restaurant offer"}
             </span>
-            <span className="font-semibold tabular-nums">âˆ’{formatINR(discountCents)}</span>
+            <span className="font-semibold tabular-nums">−{formatINR(discountCents)}</span>
           </div>
         )}
         <div className="flex items-center justify-between">
@@ -1750,7 +1709,7 @@ function CheckoutSummary({
               {appliedPromo?.title ?? `Promo ${promoCode}`}
             </span>
             <span className="block text-[11px] text-cream-500">
-              Code {promoCode} Â· recalculated on the final bill
+              Code {promoCode} · recalculated on the final bill
             </span>
           </span>
           <button
@@ -1776,7 +1735,7 @@ function CheckoutSummary({
               Apply restaurant offer{offer ? `: ${offer}` : ""}
             </span>
             <span className="block text-[11px] leading-snug text-cream-500">
-              Optional â€” never applied unless you select it
+              Optional — never applied unless you select it
             </span>
           </span>
         </label>
@@ -1825,7 +1784,7 @@ function PlaceOrderButton({
     >
       {state === "loading" ? (
         <>
-          <LoaderCircle className="size-4.5 animate-spin-slow" /> Placing your orderâ€¦
+          <LoaderCircle className="size-4.5 animate-spin-slow" /> Placing your order…
         </>
       ) : state === "success" ? (
         <>
@@ -1835,7 +1794,7 @@ function PlaceOrderButton({
         "Try again"
       ) : busy ? (
         <>
-          <LoaderCircle className="size-4.5 animate-spin-slow" /> Computing totalâ€¦
+          <LoaderCircle className="size-4.5 animate-spin-slow" /> Computing total…
         </>
       ) : (
         <>
@@ -1894,7 +1853,7 @@ function PlacedPanel({
         {placed.paid ? "Payment received" : unpaidOnline ? "Order saved, payment pending" : "Order placed"}
       </h1>
       <p className="mt-2 text-sm text-cream-500">
-        <span className="font-semibold text-cream-200">{placed.restaurantName}</span> Â·{" "}
+        <span className="font-semibold text-cream-200">{placed.restaurantName}</span> ·{" "}
         <span className="font-mono">{placed.code}</span>
       </p>
 
@@ -1924,7 +1883,7 @@ function PlacedPanel({
       </div>
 
       {redirectIn !== null && redirectIn > 0 && (
-        <p className="mt-5 text-xs text-cream-600">Opening your order in {redirectIn}sâ€¦</p>
+        <p className="mt-5 text-xs text-cream-600">Opening your order in {redirectIn}s…</p>
       )}
     </div>
   );

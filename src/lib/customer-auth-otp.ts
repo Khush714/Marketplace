@@ -1,7 +1,6 @@
 import "server-only";
 
 import { generateOtpCode, otpVerifier } from "@/lib/customer-account-core";
-import { isEmailConfigured, sendCustomerOtpEmail } from "@/lib/email";
 
 /**
  * OTP secret resolution and delivery for customer auth.
@@ -27,14 +26,8 @@ function env(name: string): string {
  * SMS. Intended as a temporary/testing mode — enable only when you understand the
  * risk and do not have an SMS provider wired yet.
  */
-export function isOtpPreviewEnvironment(): boolean {
-  if (env("VERCEL_ENV") === "production") return false;
-  return process.env.NODE_ENV !== "production" || process.env.VERCEL_ENV === "preview";
-}
-
 function onScreenOtpAllowed(): boolean {
   const v = env("CUSTOMER_AUTH_EXPOSE_OTP_ON_SCREEN").toLowerCase();
-  if (!isOtpPreviewEnvironment()) return false;
   return v === "1" || v === "true" || v === "yes";
 }
 
@@ -42,6 +35,10 @@ export function getCustomerOtpSecret(): string | null {
   const configured = env("CUSTOMER_AUTH_OTP_SECRET");
   if (configured) return configured;
   if (process.env.NODE_ENV !== "production") return DEV_ONLY_FALLBACK_SECRET;
+  // Production: allow a dev-only fallback only when on-screen OTP mode is
+  // explicitly enabled without a real provider (temporary/testing). Still
+  // fail-closed by default.
+  if (onScreenOtpAllowed() && !isCustomerSmsConfigured()) return DEV_ONLY_FALLBACK_SECRET;
   return null;
 }
 
@@ -66,12 +63,6 @@ export function isCustomerAuthAvailable(): boolean {
  * Expose the OTP code to the caller only when no real external delivery was
  * performed (dev stub / explicit on-screen mode). Never logged.
  */
-/** True when email OTP can operate in this environment. */
-export function isCustomerEmailAuthAvailable(): boolean {
-  if (!getCustomerOtpSecret()) return false;
-  return isEmailConfigured() || onScreenOtpAllowed();
-}
-
 export function canExposeDevOtp(delivered: boolean): boolean {
   return !delivered && (process.env.NODE_ENV !== "production" || onScreenOtpAllowed());
 }
@@ -143,26 +134,6 @@ export async function deliverCustomerOtp(input: {
   } finally {
     clearTimeout(timer);
   }
-}
-
-/** Email OTP uses a separate verifier namespace from phone OTP. */
-export function prepareEmailOtp(email: string, purpose: string, secret: string): PreparedOtp {
-  const code = generateOtpCode();
-  const codeHash = otpVerifier(code, `email:${email}`, purpose, secret);
-  return { code, codeHash };
-}
-
-/** Deliver an email OTP through the configured email provider. */
-export async function deliverCustomerEmailOtp(input: {
-  email: string;
-  code: string;
-}): Promise<DeliverOtpResult> {
-  if (!isEmailConfigured()) {
-    const ok = process.env.NODE_ENV !== "production" || onScreenOtpAllowed();
-    return { ok, delivered: false };
-  }
-  const result = await sendCustomerOtpEmail(input.email, input.code);
-  return result.ok ? { ok: true, delivered: true } : { ok: false, delivered: false };
 }
 
 // Backwards-compatible helper for any callers/tests expecting issueOtp (dev path).

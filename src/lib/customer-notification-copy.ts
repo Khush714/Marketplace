@@ -8,8 +8,7 @@ export type CustomerNotificationKind =
   | "order_status"
   | "delivery"
   | "payment"
-  | "feedback_reply"
-  | "referral_reward";
+  | "feedback_reply";
 
 /** High-entropy, URL-safe anonymous inbox token. Only its SHA-256 hash is stored server-side. */
 export const INBOX_TOKEN_PATTERN = /^[A-Za-z0-9_-]{32,128}$/;
@@ -93,12 +92,6 @@ function humanize(value: string): string {
 export function notificationCopy(kind: CustomerNotificationKind, detail = ""): NotificationCopy {
   if (kind === "order_placed") return { title: "Order placed", body: "We've sent your order to the kitchen." };
   if (kind === "feedback_reply") return { title: "The kitchen replied", body: "The kitchen replied to your review. Open your order to read it." };
-  if (kind === "referral_reward") {
-    return {
-      title: "Friend reward unlocked",
-      body: `Your friend's order is complete. Use ${detail || "your reward"} for ?100 off your next order of ?200 or more.`,
-    };
-  }
   const key = detail.trim().toUpperCase();
   const map = kind === "order_status" ? STATUS_COPY : kind === "delivery" ? DELIVERY_COPY : PAYMENT_COPY;
   if (key && map[key]) return map[key];

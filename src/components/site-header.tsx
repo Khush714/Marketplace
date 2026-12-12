@@ -9,8 +9,6 @@ import { useSearch } from "@/components/search-overlay";
 import { useCart } from "@/lib/cart";
 import { useCustomerAccountOptional } from "@/lib/customer-account";
 import { useLocation } from "@/lib/location";
-import { useDeliveryAddress } from "@/lib/delivery-address-context";
-import { addressSummary } from "@/lib/delivery-address";
 import { useProfileIdentity } from "@/lib/profile";
 import { avatarEmojiFor } from "@/lib/customer-avatar";
 import { cn } from "@/lib/domain";
@@ -48,8 +46,7 @@ export function SiteHeader() {
   const account = useCustomerAccountOptional();
   const signedIn = account?.status === "signedIn";
   const avatarEmoji = signedIn ? avatarEmojiFor(account?.account?.avatar) : null;
-  const { locality, detecting, notServed } = useLocation();
-  const { selectedAddress, openAddressPicker } = useDeliveryAddress();
+  const { locality, detecting, notServed, openPicker } = useLocation();
   const place = detecting ? "Detecting…" : notServed ? "Select an area" : locality.name;
 
   useEffect(() => {
@@ -71,11 +68,11 @@ export function SiteHeader() {
       <div className="mx-auto flex max-w-6xl items-center gap-3 px-4 pt-2.5 md:h-16 md:gap-3 md:pt-0 lg:px-6">
         {/* Mobile row-1: location + profile */}
         <div className="flex flex-1 items-center justify-between md:hidden">
-          <button type="button" onClick={() => openAddressPicker()} className="flex items-center gap-1.5 press" aria-label="Change delivery address">
+          <button type="button" onClick={openPicker} className="flex items-center gap-1.5 press" aria-label="Change delivery location">
             <MapPin className="size-4 text-chili-400" />
             <span className="text-left">
               <span className="block text-[13px] font-semibold leading-tight text-cream-50">
-                {selectedAddress ? addressSummary(selectedAddress!) : place} <ChevronDown className="inline size-3 -translate-y-px text-cream-400" />
+                {place} <ChevronDown className="inline size-3 -translate-y-px text-cream-400" />
               </span>
               <span className="block text-[11px] leading-tight text-cream-500">
                 {notServed ? "Pick a delivery area to browse" : `${locality.city} ${locality.pincode}`}
@@ -114,14 +111,14 @@ export function SiteHeader() {
         </div>
         <button
           type="button"
-          onClick={() => openAddressPicker()}
+          onClick={openPicker}
           className="hidden items-center gap-1.5 rounded-full px-2 py-1.5 press md:flex"
-          aria-label="Change delivery address"
+          aria-label="Change delivery location"
         >
           <MapPin className="size-4 text-chili-400" />
           <span className="text-left leading-tight">
             <span className="flex items-center gap-1 text-[13px] font-semibold text-cream-50">
-              {selectedAddress ? addressSummary(selectedAddress!) : place} <ChevronDown className="size-3 text-cream-500" />
+              {place} <ChevronDown className="size-3 text-cream-500" />
             </span>
             <span className="block text-[11px] text-cream-500">
               {notServed ? "Pick a delivery area to browse" : `${locality.city} ${locality.pincode}`}

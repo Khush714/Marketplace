@@ -73,7 +73,7 @@ export async function POST(req: NextRequest) {
     return Response.json({ ok: false, error: "Unable to verify code" }, { status: 400 });
   }
 
-  const matches = otpMatches(challenge.codeHash, code, phoneE164, challenge.purpose, secret);
+  const matches = otpMatches(challenge.codeHash, code, challenge.phoneE164, challenge.purpose, secret);
   if (!matches) {
     await incrementChallengeAttempts(challenge.id).catch(() => {});
     return Response.json({ ok: false, error: "Unable to verify code" }, { status: 400 });

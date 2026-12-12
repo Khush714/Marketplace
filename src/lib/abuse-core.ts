@@ -384,11 +384,6 @@ export const ABUSE_BUDGETS = {
   auditRead: { limit: 120, windowMs: MINUTE_MS },
 
   /** KDS/print boards poll while a shift is active; partner bulk edits are rare writes. */
-  loyaltyRead: { limit: 120, windowMs: MINUTE_MS },
-  opsLoyaltyRead: { limit: 120, windowMs: 10 * MINUTE_MS },
-  opsLoyaltyWrite: { limit: 30, windowMs: 10 * MINUTE_MS },
-  referralRead: { limit: 60, windowMs: MINUTE_MS },
-  referralWrite: { limit: 20, windowMs: 10 * MINUTE_MS },
   kdsRead: { limit: 240, windowMs: MINUTE_MS },
   partnerBulkMenu: { limit: 30, windowMs: 10 * MINUTE_MS },
 } as const satisfies Record<string, AbuseBudget>;

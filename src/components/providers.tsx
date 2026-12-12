@@ -11,8 +11,6 @@ import { ToastProvider } from "@/lib/toast";
 import { ConsentSurface } from "@/components/consent-banner";
 import { LocationPicker } from "@/components/location-picker";
 import { SearchProvider } from "@/components/search-overlay";
-import { ReferralProvider } from "@/components/referral-ui";
-import { DeliveryAddressProvider } from "@/lib/delivery-address-context";
 
 function LocationPickerHost() {
   const { isPickerOpen } = useLocationPicker();
@@ -28,9 +26,7 @@ export function Providers({ children }: { children: ReactNode }) {
       <ConsentProvider>
         <ProfileProvider>
           <CustomerAccountProvider>
-            <DeliveryAddressProvider>
-              <ReferralProvider>
-              <CartProvider>
+            <CartProvider>
               <ToastProvider>
                 <CustomerNotificationsProvider>
                   <SearchProvider>
@@ -41,8 +37,6 @@ export function Providers({ children }: { children: ReactNode }) {
                 </CustomerNotificationsProvider>
               </ToastProvider>
             </CartProvider>
-            </ReferralProvider>
-            </DeliveryAddressProvider>
           </CustomerAccountProvider>
         </ProfileProvider>
       </ConsentProvider>

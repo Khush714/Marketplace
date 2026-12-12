@@ -3,61 +3,23 @@ import { and, desc, eq, gte, ilike, inArray, lt, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { merchantOrderEvents, orders, restaurants } from "@/db/schema";
 import { recordIntegrationAudit } from "@/db/queries";
-import { creditLoyaltyCompletion, reverseLoyaltyEarn } from "@/db/loyalty";
-import { settleReferralForOrder } from "@/db/referral-service";
 import { feedbackDto } from "@/lib/order-feedback";
 import { merchantSyncVersion, type MerchantSyncSnapshot, type MerchantSyncVersion } from "@/lib/merchant-sync";
-import {
-  isMerchantOrderStatus, merchantOrderActionDto, resolveMerchantOrderAction,
-  validateMerchantOrderAction, MERCHANT_FULFILMENTS, MERCHANT_ORDER_STATUSES,
-  type MerchantActionValidationReason, type MerchantFulfilment, type MerchantOrderAction,
-  type MerchantOrderActionContext, type MerchantOrderStatus,
-} from "@/lib/merchant-order-actions-core";
 import { handleCancelledOrderPayment } from "@/integrations/payments/refund";
 import { recordOrderNotification } from "@/lib/customer-notifications";
 
-export { MERCHANT_FULFILMENTS, MERCHANT_ORDER_STATUSES } from "@/lib/merchant-order-actions-core";
-export type { MerchantFulfilment, MerchantOrderStatus } from "@/lib/merchant-order-actions-core";
+export const MERCHANT_ORDER_STATUSES = ["PLACED", "ACCEPTED", "PREPARING", "READY", "OUT_FOR_DELIVERY", "COMPLETED", "REJECTED", "CANCELLED"] as const;
+export type MerchantOrderStatus = (typeof MERCHANT_ORDER_STATUSES)[number];
 const ACTIVE: MerchantOrderStatus[] = ["PLACED", "ACCEPTED", "PREPARING", "READY", "OUT_FOR_DELIVERY"];
 const TERMINAL = new Set<MerchantOrderStatus>(["COMPLETED", "REJECTED", "CANCELLED"]);
 const TRANSITIONS: Record<MerchantOrderStatus, readonly MerchantOrderStatus[]> = {
-  // ACCEPT now lands directly in PREPARING; ACCEPTED is kept for legacy rows.
-  PLACED: ["ACCEPTED", "PREPARING", "REJECTED", "CANCELLED"],
-  // A legacy ACCEPTED row may continue straight to READY; START_PREPARING is
-  // kept only as an internal API alias, not as a user-facing kitchen step.
-  ACCEPTED: ["PREPARING", "READY", "CANCELLED"],
+  PLACED: ["ACCEPTED", "REJECTED", "CANCELLED"],
+  ACCEPTED: ["PREPARING", "CANCELLED"],
   PREPARING: ["READY", "CANCELLED"],
   READY: ["OUT_FOR_DELIVERY", "COMPLETED", "CANCELLED"],
   OUT_FOR_DELIVERY: ["COMPLETED", "CANCELLED"],
   COMPLETED: [], REJECTED: [], CANCELLED: [],
 };
-
-type MerchantOrderFactRow = Pick<
-  typeof orders.$inferSelect,
-  "merchantStatus" | "merchantFulfilment" | "deliveryBookingReference" | "deliveryRecordedAt" | "deliveryPickupConfirmedAt" | "deliveryDeliveredAt" | "riderManaged"
->;
-
-function merchantOrderContext(row: MerchantOrderFactRow): MerchantOrderActionContext {
-  return {
-    status: row.merchantStatus as MerchantOrderStatus,
-    fulfilment: row.merchantFulfilment === "pickup" ? "pickup" : "delivery",
-    deliveryBookingReference: row.deliveryBookingReference,
-    deliveryRecordedAt: row.deliveryRecordedAt,
-    deliveryPickupConfirmedAt: row.deliveryPickupConfirmedAt,
-    deliveryDeliveredAt: row.deliveryDeliveredAt,
-    riderManaged: row.riderManaged,
-  };
-}
-
-function asMerchantFulfilment(value: string): MerchantFulfilment {
-  return value === "pickup" ? "pickup" : "delivery";
-}
-
-/** Rider's item contract is 1..200; the snapshot's quantities are already positive. */
-function riderItemCount(items: { quantity: number }[]): number {
-  const total = items.reduce((sum, item) => sum + (Number.isInteger(item.quantity) ? item.quantity : 0), 0);
-  return Math.max(1, Math.min(200, total));
-}
 
 export interface MerchantOrderListOptions {
   status: "active" | "all" | "cancelled" | MerchantOrderStatus;
@@ -101,8 +63,6 @@ export async function listMerchantOrders(restaurantId: number, options: Merchant
       items: order.items,
       addressLabel: order.addressLabel,
       addressText: order.addressText,
-      deliveryLatitude: order.deliveryLatitude,
-      deliveryLongitude: order.deliveryLongitude,
       customerName: order.customerName,
       phone: order.phone,
       paymentMethod: order.paymentMethod,
@@ -121,10 +81,7 @@ export async function listMerchantOrders(restaurantId: number, options: Merchant
       statusUpdatedAt: order.merchantStatusUpdatedAt.toISOString(),
       prepMinutes: order.merchantPrepMinutes,
       rejectionReason: order.merchantRejectionReason,
-      fulfilment: asMerchantFulfilment(order.merchantFulfilment),
-      // Explicit delivery facts and the actions Marketplace will actually
-      // accept. Older Merchant builds can still read the nested delivery object.
-      ...merchantOrderActionDto(merchantOrderContext(order)),
+      fulfilment: order.merchantFulfilment,
       // The Merchant App reads this nested object and exposes the same five
       // fields on its own Order DTO. Timestamps are ISO strings; no internal
       // order id or code is repeated inside the review payload.
@@ -136,31 +93,8 @@ export async function listMerchantOrders(restaurantId: number, options: Merchant
   };
 }
 
-type MerchantOrderMutationDto = {
-  code: string;
-  status: MerchantOrderStatus;
-  statusUpdatedAt: string;
-  prepMinutes: number | null;
-  rejectionReason: string | null;
-  fulfilment: MerchantFulfilment;
-  addressText: string;
-  /**
-   * Delivery data the paired Merchant App needs to register a Savour Rider
-   * task at accept time. Exposing it here keeps dispatch on the authoritative
-   * order row instead of asking the client to resend location facts.
-   */
-  customerName: string;
-  phone: string;
-  instructions: string;
-  paymentMethod: string;
-  totalCents: number;
-  itemCount: number;
-  deliveryLatitude: number | null;
-  deliveryLongitude: number | null;
-} & ReturnType<typeof merchantOrderActionDto>;
-
 export type MerchantTransitionResult =
-  | { ok: true; order: MerchantOrderMutationDto }
+  | { ok: true; order: { code: string; status: MerchantOrderStatus; statusUpdatedAt: string; prepMinutes: number | null; rejectionReason: string | null } }
   | { ok: false; reason: "NOT_FOUND" | "CONFLICT" | "INVALID_TRANSITION" | "INVALID_INPUT" };
 
 /** Performs a tenant-scoped compare-and-set transition and appends an event in the same transaction. */
@@ -171,20 +105,9 @@ export async function transitionMerchantOrder(input: {
   nextStatus: MerchantOrderStatus;
   prepMinutes?: number;
   reason?: string;
-  /** Canonical action name published by the paired Merchant App, when supplied. */
-  action?: MerchantOrderAction;
-  idempotencyKey?: string;
-  reference?: string;
-  occurredAt?: Date;
-  /** Pre-fetched order row to avoid a redundant SELECT inside the transaction. */
-  currentOrder?: typeof orders.$inferSelect;
 }): Promise<MerchantTransitionResult> {
   if (!TRANSITIONS[input.expectedStatus]?.includes(input.nextStatus)) return { ok: false, reason: "INVALID_TRANSITION" };
-  // ACCEPT commits the prep time and lands in PREPARING; ACCEPTED is only a
-  // legacy destination for old clients that still post the status directly.
-  const acceptStartsPreparation = input.action === "ACCEPT" && input.expectedStatus === "PLACED" && input.nextStatus === "PREPARING";
-  const requiresPrepMinutes = input.nextStatus === "ACCEPTED" || acceptStartsPreparation;
-  if (requiresPrepMinutes && (!Number.isInteger(input.prepMinutes) || (input.prepMinutes ?? 0) < 5 || (input.prepMinutes ?? 0) > 180)) {
+  if (input.nextStatus === "ACCEPTED" && (!Number.isInteger(input.prepMinutes) || (input.prepMinutes ?? 0) < 5 || (input.prepMinutes ?? 0) > 180)) {
     return { ok: false, reason: "INVALID_INPUT" };
   }
   if (input.nextStatus === "REJECTED" && !input.reason?.trim()) return { ok: false, reason: "INVALID_INPUT" };
@@ -192,11 +115,8 @@ export async function transitionMerchantOrder(input: {
 
   const now = new Date();
   const result = await db.transaction(async (tx) => {
-    let current = input.currentOrder;
-    if (!current) {
-      [current] = await tx.select().from(orders)
-        .where(and(eq(orders.code, input.orderCode), eq(orders.restaurantId, input.restaurantId), eq(orders.merchantManaged, true))).limit(1);
-    }
+    const [current] = await tx.select().from(orders)
+      .where(and(eq(orders.code, input.orderCode), eq(orders.restaurantId, input.restaurantId), eq(orders.merchantManaged, true))).limit(1);
     if (!current) return { kind: "NOT_FOUND" } as const;
     if (current.merchantStatus !== input.expectedStatus) return { kind: "CONFLICT" } as const;
     if (TERMINAL.has(current.merchantStatus as MerchantOrderStatus)) return { kind: "INVALID_TRANSITION" } as const;
@@ -209,66 +129,21 @@ export async function transitionMerchantOrder(input: {
     const [updated] = await tx.update(orders).set({
       merchantStatus: input.nextStatus,
       merchantStatusUpdatedAt: now,
-      ...(requiresPrepMinutes ? { merchantPrepMinutes: input.prepMinutes! } : {}),
+      ...(input.nextStatus === "ACCEPTED" ? { merchantPrepMinutes: input.prepMinutes! } : {}),
       ...(input.nextStatus === "REJECTED" ? { merchantRejectionReason: input.reason!.trim().slice(0, 250) } : {}),
       // Mirror to POS/integration status for true bidirectional sync
       ...(input.nextStatus === "ACCEPTED" ? { integrationStatus: "ACCEPTED" } : {}),
       ...(input.nextStatus === "PREPARING" ? { integrationStatus: "PREPARING" } : {}),
       ...(input.nextStatus === "READY" ? { integrationStatus: "READY" } : {}),
-      ...(input.nextStatus === "OUT_FOR_DELIVERY"
-        ? { integrationStatus: "OUT_FOR_DELIVERY", deliveryPickupConfirmedAt: input.occurredAt ?? now }
-        : {}),
-      ...(input.nextStatus === "COMPLETED"
-        ? {
-            integrationStatus: "COMPLETED",
-            // Delivery proof is stamped only when a delivery actually reaches
-            // COMPLETED; a pickup handoff is a separate, explicit fact.
-            ...(current.merchantFulfilment !== "pickup" ? { deliveryDeliveredAt: input.occurredAt ?? now } : {}),
-          }
-        : {}),
+      ...(input.nextStatus === "OUT_FOR_DELIVERY" ? { integrationStatus: "OUT_FOR_DELIVERY" } : {}),
+      ...(input.nextStatus === "COMPLETED" ? { integrationStatus: "COMPLETED" } : {}),
       ...(input.nextStatus === "REJECTED" ? { integrationStatus: "REJECTED" } : {}),
       ...(input.nextStatus === "CANCELLED" ? { integrationStatus: "CANCELLED" } : {}),
       statusUpdatedAt: now,
     }).where(and(eq(orders.id, current.id), eq(orders.restaurantId, input.restaurantId), eq(orders.merchantStatus, input.expectedStatus)))
-      .returning({
-        id: orders.id, code: orders.code, externalOrderId: orders.externalOrderId,
-        merchantStatus: orders.merchantStatus, merchantStatusUpdatedAt: orders.merchantStatusUpdatedAt,
-        merchantPrepMinutes: orders.merchantPrepMinutes, merchantRejectionReason: orders.merchantRejectionReason,
-        merchantFulfilment: orders.merchantFulfilment, addressText: orders.addressText,
-        customerName: orders.customerName, phone: orders.phone, instructions: orders.instructions,
-        paymentMethod: orders.paymentMethod, totalCents: orders.totalCents, items: orders.items,
-        deliveryLatitude: orders.deliveryLatitude, deliveryLongitude: orders.deliveryLongitude,
-        deliveryBookingReference: orders.deliveryBookingReference, deliveryRecordedAt: orders.deliveryRecordedAt,
-        deliveryPickupConfirmedAt: orders.deliveryPickupConfirmedAt, deliveryDeliveredAt: orders.deliveryDeliveredAt,
-        riderManaged: orders.riderManaged,
-      });
+      .returning({ id: orders.id, code: orders.code, externalOrderId: orders.externalOrderId, merchantStatus: orders.merchantStatus, merchantStatusUpdatedAt: orders.merchantStatusUpdatedAt, merchantPrepMinutes: orders.merchantPrepMinutes, merchantRejectionReason: orders.merchantRejectionReason });
     if (!updated) return { kind: "CONFLICT" } as const;
-    const eventReason = input.reason?.trim().slice(0, 250)
-      || (acceptStartsPreparation ? "Order accepted and preparation started by merchant"
-        : input.action === "MARK_READY" ? "Order marked ready by merchant" : "");
-    await tx.insert(merchantOrderEvents).values({
-      orderId: current.id, restaurantId: input.restaurantId,
-      fromStatus: input.expectedStatus, toStatus: input.nextStatus,
-      reason: eventReason,
-      action: input.action ?? null,
-      idempotencyKey: input.idempotencyKey ?? null,
-      reference: input.reference?.trim().slice(0, 128) || null,
-      occurredAt: input.occurredAt ?? now,
-    });
-    // Completion is the only earn trigger. Doing it inside this transaction,
-    // with an order-scoped ledger key, makes a replayed Merchant action or a
-    // concurrent POS completion collapse into a single credit.
-    if (input.nextStatus === "COMPLETED") {
-      await creditLoyaltyCompletion(tx, current);
-    }
-    // Reward issuance/voiding follows the verified status transition, in the
-    // same transaction. A settlement failure never blocks the merchant's action;
-    // the pending conversion can be retried by the next terminal transition.
-    try {
-      await settleReferralForOrder(tx, current.id, input.nextStatus);
-    } catch {
-      console.error("[merchant-orders] referral settlement failed");
-    }
+    await tx.insert(merchantOrderEvents).values({ orderId: current.id, restaurantId: input.restaurantId, fromStatus: input.expectedStatus, toStatus: input.nextStatus, reason: input.reason?.trim().slice(0, 250) ?? "" });
     return { kind: "UPDATED", updated } as const;
   });
 
@@ -288,13 +163,6 @@ export async function transitionMerchantOrder(input: {
   // settlement path. Captured payments become REFUND_PENDING; uncaptured ones
   // become PAYMENT_CANCELLED. Merchant status itself is never treated as proof
   // that a refund has completed.
-  if (input.nextStatus === "REJECTED" || input.nextStatus === "CANCELLED") {
-    // A completed order that is later cancelled/refunded must not keep points.
-    // The ledger key makes repeated settlements a no-op.
-    await reverseLoyaltyEarn(result.updated.id).catch((error) => {
-      console.error("[merchant-orders] loyalty reversal failed", error);
-    });
-  }
   if ((input.nextStatus === "REJECTED" || input.nextStatus === "CANCELLED") && result.updated.externalOrderId) {
     await handleCancelledOrderPayment(
       input.restaurantId,
@@ -310,23 +178,15 @@ export async function transitionMerchantOrder(input: {
     statusUpdatedAt: result.updated.merchantStatusUpdatedAt.toISOString(),
     prepMinutes: result.updated.merchantPrepMinutes,
     rejectionReason: result.updated.merchantRejectionReason,
-    fulfilment: asMerchantFulfilment(result.updated.merchantFulfilment),
-    addressText: result.updated.addressText,
-    customerName: result.updated.customerName,
-    phone: result.updated.phone,
-    instructions: result.updated.instructions,
-    paymentMethod: result.updated.paymentMethod,
-    totalCents: result.updated.totalCents,
-    itemCount: riderItemCount(result.updated.items),
-    deliveryLatitude: result.updated.deliveryLatitude,
-    deliveryLongitude: result.updated.deliveryLongitude,
-    ...merchantOrderActionDto(merchantOrderContext(result.updated)),
   } };
 }
 
 
+export type MerchantFulfilment = "pickup" | "delivery";
+export const MERCHANT_FULFILMENTS = ["pickup", "delivery"] as const;
+
 export type MerchantFulfilmentResult =
-  | { ok: true; order: MerchantOrderMutationDto }
+  | { ok: true; order: { code: string; status: MerchantOrderStatus; statusUpdatedAt: string; prepMinutes: number | null; rejectionReason: string | null; fulfilment: MerchantFulfilment; addressText: string } }
   | { ok: false; reason: "NOT_FOUND" | "CONFLICT" | "INVALID_TRANSITION" | "INVALID_INPUT" | "FULFILMENT_DISABLED" | "ADDRESS_REQUIRED" };
 
 /**
@@ -383,19 +243,6 @@ export async function updateMerchantOrderFulfilment(input: {
       merchantRejectionReason: orders.merchantRejectionReason,
       merchantFulfilment: orders.merchantFulfilment,
       addressText: orders.addressText,
-      customerName: orders.customerName,
-      phone: orders.phone,
-      instructions: orders.instructions,
-      paymentMethod: orders.paymentMethod,
-      totalCents: orders.totalCents,
-      items: orders.items,
-      deliveryLatitude: orders.deliveryLatitude,
-      deliveryLongitude: orders.deliveryLongitude,
-      deliveryBookingReference: orders.deliveryBookingReference,
-      deliveryRecordedAt: orders.deliveryRecordedAt,
-      deliveryPickupConfirmedAt: orders.deliveryPickupConfirmedAt,
-      deliveryDeliveredAt: orders.deliveryDeliveredAt,
-      riderManaged: orders.riderManaged,
     });
     if (!updated) return { kind: "CONFLICT" } as const;
 
@@ -434,313 +281,10 @@ export async function updateMerchantOrderFulfilment(input: {
       statusUpdatedAt: updated.merchantStatusUpdatedAt.toISOString(),
       prepMinutes: updated.merchantPrepMinutes,
       rejectionReason: updated.merchantRejectionReason,
-      fulfilment: asMerchantFulfilment(updated.merchantFulfilment),
+      fulfilment: updated.merchantFulfilment === "pickup" ? "pickup" : "delivery",
       addressText: updated.addressText,
-      customerName: updated.customerName,
-      phone: updated.phone,
-      instructions: updated.instructions,
-      paymentMethod: updated.paymentMethod,
-      totalCents: updated.totalCents,
-      itemCount: riderItemCount(updated.items),
-      deliveryLatitude: updated.deliveryLatitude,
-      deliveryLongitude: updated.deliveryLongitude,
-      ...merchantOrderActionDto(merchantOrderContext(updated)),
     },
   };
-}
-
-export type MerchantOrderActionResult =
-  | { ok: true; duplicate: boolean; order: MerchantOrderMutationDto }
-  | { ok: false; reason: MerchantActionValidationReason | "NOT_FOUND" | "INVALID_INPUT" };
-
-const IDEMPOTENCY_KEY = /^[A-Za-z0-9_.:-]{8,128}$/;
-
-function cleanActionText(value: unknown, max: number): string {
-  return typeof value === "string"
-    ? value.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, max)
-    : "";
-}
-
-function cleanOccurredAt(value: unknown): Date | undefined {
-  if (value instanceof Date) return Number.isNaN(value.getTime()) ? undefined : value;
-  if (typeof value !== "string" || !value.trim()) return undefined;
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? undefined : parsed;
-}
-
-function mutationDto(row: MerchantOrderFactRow & {
-  code: string;
-  merchantStatusUpdatedAt: Date;
-  merchantPrepMinutes: number | null;
-  merchantRejectionReason: string | null;
-  addressText: string;
-  customerName: string;
-  phone: string;
-  instructions: string;
-  paymentMethod: string;
-  totalCents: number;
-  items: { quantity: number }[];
-  deliveryLatitude: number | null;
-  deliveryLongitude: number | null;
-}): MerchantOrderMutationDto {
-  return {
-    code: row.code,
-    status: row.merchantStatus as MerchantOrderStatus,
-    statusUpdatedAt: row.merchantStatusUpdatedAt.toISOString(),
-    prepMinutes: row.merchantPrepMinutes,
-    rejectionReason: row.merchantRejectionReason,
-    fulfilment: asMerchantFulfilment(row.merchantFulfilment),
-    addressText: row.addressText,
-    customerName: row.customerName,
-    phone: row.phone,
-    instructions: row.instructions,
-    paymentMethod: row.paymentMethod,
-    totalCents: row.totalCents,
-    itemCount: riderItemCount(row.items),
-    deliveryLatitude: row.deliveryLatitude,
-    deliveryLongitude: row.deliveryLongitude,
-    ...merchantOrderActionDto(merchantOrderContext(row)),
-  };
-}
-
-function isActionIdempotencyError(error: unknown): boolean {
-  if (!error || typeof error !== "object") return false;
-  const row = error as { code?: unknown; constraint?: unknown };
-  return row.code === "23505" && typeof row.constraint === "string" && row.constraint.includes("merchant_order_events_restaurant_idem");
-}
-
-/**
- * Applies one idempotent, tenant-scoped Merchant App action.
- *
- * Canonical actions and legacy `nextStatus` requests both land here. Only the
- * pure core decides what an action means; this function persists the resulting
- * kitchen transition and the delivery fact together so a retry cannot double
- * record a booking, pickup or delivery.
- */
-export async function applyMerchantOrderAction(input: {
-  restaurantId: number;
-  orderCode: string;
-  expectedStatus?: unknown;
-  action?: unknown;
-  nextStatus?: unknown;
-  prepMinutes?: unknown;
-  reason?: unknown;
-  reference?: unknown;
-  occurredAt?: unknown;
-  idempotencyKey?: unknown;
-}): Promise<MerchantOrderActionResult> {
-  const orderCode = input.orderCode.trim();
-  const idempotencyKey = typeof input.idempotencyKey === "string" && IDEMPOTENCY_KEY.test(input.idempotencyKey)
-    ? input.idempotencyKey
-    : undefined;
-  const reference = cleanActionText(input.reference, 128);
-  const reason = cleanActionText(input.reason, 250);
-  const occurredAt = cleanOccurredAt(input.occurredAt);
-  const prepMinutes = input.prepMinutes === undefined || input.prepMinutes === null || input.prepMinutes === ""
-    ? undefined
-    : Number(input.prepMinutes);
-
-  const findCurrent = () => db.select().from(orders)
-    .where(and(eq(orders.code, orderCode), eq(orders.restaurantId, input.restaurantId), eq(orders.merchantManaged, true)))
-    .limit(1);
-
-  const [current] = await findCurrent();
-  if (!current) return { ok: false, reason: "NOT_FOUND" };
-
-  if (idempotencyKey) {
-    const [prior] = await db.select({ id: merchantOrderEvents.id }).from(merchantOrderEvents)
-      .where(and(
-        eq(merchantOrderEvents.restaurantId, input.restaurantId),
-        eq(merchantOrderEvents.orderId, current.id),
-        eq(merchantOrderEvents.idempotencyKey, idempotencyKey),
-      )).limit(1);
-    if (prior) return { ok: true, duplicate: true, order: mutationDto(current) };
-  }
-
-  if (!isMerchantOrderStatus(input.expectedStatus)) return { ok: false, reason: "INVALID_INPUT" };
-  const expectedStatus = input.expectedStatus;
-  const context = merchantOrderContext(current);
-  const resolved = resolveMerchantOrderAction({
-    action: input.action, nextStatus: input.nextStatus,
-    status: context.status, fulfilment: context.fulfilment,
-  });
-  if (!resolved) return { ok: false, reason: "INVALID_TRANSITION" };
-  const invalid = validateMerchantOrderAction({
-    context, expectedStatus, action: input.action, nextStatus: input.nextStatus,
-    prepMinutes, reason, reference,
-  });
-  if (invalid) return { ok: false, reason: invalid };
-
-  if (resolved.action === "RECORD_BOOKING") {
-    // Retrying the same reference is a no-op even if the client generated a
-    // fresh idempotency key; no second booking fact is invented.
-    if (current.deliveryBookingReference === reference && current.deliveryRecordedAt) {
-      return { ok: true, duplicate: true, order: mutationDto(current) };
-    }
-    const stamp = occurredAt ?? new Date();
-    try {
-      const result = await db.transaction(async (tx) => {
-        const [updated] = await tx.update(orders).set({
-          deliveryBookingReference: reference,
-          deliveryRecordedAt: stamp,
-        }).where(and(
-          eq(orders.id, current.id), eq(orders.restaurantId, input.restaurantId),
-          eq(orders.merchantManaged, true), eq(orders.merchantStatus, expectedStatus),
-        )).returning({
-          id: orders.id, code: orders.code, externalOrderId: orders.externalOrderId,
-          merchantStatus: orders.merchantStatus, merchantStatusUpdatedAt: orders.merchantStatusUpdatedAt,
-          merchantPrepMinutes: orders.merchantPrepMinutes, merchantRejectionReason: orders.merchantRejectionReason,
-          merchantFulfilment: orders.merchantFulfilment, addressText: orders.addressText,
-          customerName: orders.customerName, phone: orders.phone, instructions: orders.instructions,
-          paymentMethod: orders.paymentMethod, totalCents: orders.totalCents, items: orders.items,
-          deliveryLatitude: orders.deliveryLatitude, deliveryLongitude: orders.deliveryLongitude,
-          deliveryBookingReference: orders.deliveryBookingReference, deliveryRecordedAt: orders.deliveryRecordedAt,
-          deliveryPickupConfirmedAt: orders.deliveryPickupConfirmedAt, deliveryDeliveredAt: orders.deliveryDeliveredAt,
-          riderManaged: orders.riderManaged,
-        });
-        if (!updated) return null;
-        await tx.insert(merchantOrderEvents).values({
-          orderId: current.id, restaurantId: input.restaurantId,
-          fromStatus: expectedStatus, toStatus: expectedStatus,
-          reason: reason || "Delivery booking recorded by merchant",
-          action: resolved.action, idempotencyKey: idempotencyKey ?? null,
-          reference, occurredAt: stamp,
-        });
-        return updated;
-      });
-      if (!result) return { ok: false, reason: "CONFLICT" };
-      await recordIntegrationAudit(input.restaurantId, "MERCHANT_ORDER_DELIVERY_BOOKING_RECORDED", { actor: "partner" }, {
-        order_code: result.code, booking_reference: reference,
-      }).catch(() => undefined);
-      return { ok: true, duplicate: false, order: mutationDto(result) };
-    } catch (error) {
-      if (isActionIdempotencyError(error)) {
-        const [latest] = await findCurrent();
-        if (latest) return { ok: true, duplicate: true, order: mutationDto(latest) };
-      }
-      throw error;
-    }
-  }
-
-  try {
-    const result = await transitionMerchantOrder({
-      restaurantId: input.restaurantId,
-      orderCode,
-      expectedStatus,
-      nextStatus: resolved.nextStatus!,
-      ...(prepMinutes === undefined ? {} : { prepMinutes }),
-      ...(reason ? { reason } : {}),
-      action: resolved.action,
-      ...(idempotencyKey ? { idempotencyKey } : {}),
-      ...(reference ? { reference } : {}),
-      ...(occurredAt ? { occurredAt } : {}),
-      currentOrder: current,
-    });
-    if (!result.ok) return { ok: false, reason: result.reason };
-    return { ok: true, duplicate: false, order: result.order };
-  } catch (error) {
-    if (isActionIdempotencyError(error)) {
-      const [latest] = await findCurrent();
-      if (latest) return { ok: true, duplicate: true, order: mutationDto(latest) };
-    }
-    throw error;
-  }
-}
-
-/**
- * Records the current delivery-completion OTP pushed by the paired Merchant App.
- *
- * Sourced from the Savour Rider task, so it is already the authoritative code;
- * Marketplace only stores and surfaces it to the customer on the tracking page.
- * A null/blank value clears a stale code (e.g. after delivery). Best-effort:
- * the OTP is an enhancement, so a failure never fails the order action.
- */
-export async function setMerchantOrderDeliveryOtp(input: {
-  restaurantId: number;
-  orderCode: string;
-  deliveryOtp?: unknown;
-  deliveryOtpExpiresAt?: unknown;
-}): Promise<void> {
-  const orderCode = input.orderCode.trim();
-  const otp = typeof input.deliveryOtp === "string" ? input.deliveryOtp.replace(/\D/g, "").slice(0, 6) : "";
-  let expiresAt: Date | null = null;
-  const rawExpiry = input.deliveryOtpExpiresAt;
-  if (typeof rawExpiry === "string" && rawExpiry.trim()) {
-    const parsed = new Date(rawExpiry);
-    if (!Number.isNaN(parsed.getTime())) expiresAt = parsed;
-  }
-  if (!otp && expiresAt === null) return;
-  await db.update(orders)
-    .set({ deliveryOtp: otp || null, deliveryOtpExpiresAt: expiresAt })
-    .where(and(eq(orders.code, orderCode), eq(orders.restaurantId, input.restaurantId), eq(orders.merchantManaged, true)));
-}
-
-/**
- * Records that Savour Rider owns this delivery's pickup and completion.
- *
- * Called by the paired Merchant App only after Rider accepted the task. From
- * here the signed rider events advance the order; the manual
- * CONFIRM_PICKUP/CONFIRM_DELIVERY actions are no longer offered or accepted.
- * Idempotent: retrying the same task id is a no-op, and the kitchen status is
- * never changed by this fact.
- */
-export type MerchantRiderManagedResult =
-  | { ok: true; duplicate: boolean; order: MerchantOrderMutationDto }
-  | { ok: false; reason: "NOT_FOUND" | "INVALID_TRANSITION" };
-
-export async function markMerchantOrderRiderManaged(input: {
-  restaurantId: number;
-  orderCode: string;
-  deliveryTaskId?: unknown;
-}): Promise<MerchantRiderManagedResult> {
-  const orderCode = input.orderCode.trim();
-  const taskId = cleanActionText(input.deliveryTaskId, 128) || null;
-  const findCurrent = () => db.select().from(orders)
-    .where(and(eq(orders.code, orderCode), eq(orders.restaurantId, input.restaurantId), eq(orders.merchantManaged, true)))
-    .limit(1);
-  const [current] = await findCurrent();
-  if (!current) return { ok: false, reason: "NOT_FOUND" };
-  const status = current.merchantStatus as MerchantOrderStatus;
-  if (current.merchantFulfilment !== "delivery" || status === "PLACED" || TERMINAL.has(status)) {
-    return { ok: false, reason: "INVALID_TRANSITION" };
-  }
-  if (current.riderManaged && (!taskId || current.riderDeliveryTaskId === taskId)) {
-    return { ok: true, duplicate: true, order: mutationDto(current) };
-  }
-
-  const now = new Date();
-  try {
-    await db.transaction(async (tx) => {
-      const [updated] = await tx.update(orders).set({
-        riderManaged: true,
-        ...(taskId ? { riderDeliveryTaskId: taskId } : {}),
-        riderManagedAt: current.riderManagedAt ?? now,
-      }).where(and(
-        eq(orders.id, current.id), eq(orders.restaurantId, input.restaurantId), eq(orders.merchantManaged, true),
-      )).returning({ id: orders.id });
-      if (!updated) return;
-      await tx.insert(merchantOrderEvents).values({
-        orderId: current.id,
-        restaurantId: input.restaurantId,
-        fromStatus: current.merchantStatus,
-        toStatus: current.merchantStatus,
-        reason: "Delivery dispatched to Savour Rider",
-        idempotencyKey: taskId ? `rider-dispatch:${taskId}` : null,
-        reference: taskId,
-      });
-    });
-  } catch (error) {
-    // A retry of the same dispatch collapses on the event's idempotency key.
-    if (!isActionIdempotencyError(error)) throw error;
-  }
-
-  const [latest] = await findCurrent();
-  if (!latest) return { ok: false, reason: "NOT_FOUND" };
-  await recordIntegrationAudit(input.restaurantId, "MERCHANT_ORDER_RIDER_DISPATCHED", { actor: "partner" }, {
-    order_code: latest.code,
-    ...(taskId ? { delivery_task_id: taskId } : {}),
-  }).catch(() => undefined);
-  return { ok: true, duplicate: false, order: mutationDto(latest) };
 }
 
 /**
@@ -848,11 +392,6 @@ export async function cancelMerchantOrderByCode(
       orderId: current.id, restaurantId: current.restaurantId, fromStatus: current.merchantStatus,
       toStatus: "CANCELLED", reason: eventReason,
     });
-    try {
-      await settleReferralForOrder(tx, current.id, "CANCELLED");
-    } catch {
-      console.error("[merchant-orders] customer cancellation referral settlement failed");
-    }
     return { kind: "CANCELLED", idempotent: false, status: "CANCELLED", id: updated.id, restaurantId: updated.restaurantId, externalOrderId: updated.externalOrderId, orderCode: updated.code } as const;
   });
   if (result.kind === "CANCELLED" && !result.idempotent && "restaurantId" in result && result.externalOrderId) {

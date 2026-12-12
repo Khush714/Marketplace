@@ -46,8 +46,6 @@ interface CustomerAccountContextValue {
   startAuth: (phone: string, intent?: CustomerAuthIntent) => Promise<AuthStartResult>;
   /** Verify OTP and establish session. */
   verifyAuth: (input: { phone: string; code: string; name?: string; intent?: CustomerAuthIntent }) => Promise<AuthVerifyResult>;
-  startEmailAuth: (email: string, intent?: CustomerAuthIntent) => Promise<AuthStartResult>;
-  verifyEmailAuth: (input: { email: string; code: string; name?: string; phone?: string; intent?: CustomerAuthIntent }) => Promise<AuthVerifyResult>;
   /** Optional Google Sign-In; the phone + OTP flow remains unchanged. */
   signInWithGoogle: (opts?: { returnTo?: string; mode?: "popup" | "redirect" }) => Promise<{ ok: boolean; error?: string }>;
   logout: (opts?: { all?: boolean }) => Promise<boolean>;
@@ -304,59 +302,6 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
     [],
   );
 
-  const startEmailAuth = useCallback(async (email: string, intent?: CustomerAuthIntent): Promise<AuthStartResult> => {
-    try {
-      const res = await fetch("/api/customer/auth/email/start", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
-        body: JSON.stringify({ email, intent }),
-      });
-      const data = (await res.json().catch(() => null)) as AuthStartResult | null;
-      if (!res.ok || !data?.ok) {
-        return { ok: false, error: data?.error ?? "Unable to start sign-in", code: data?.code };
-      }
-      return { ok: true, expiresAt: data.expiresAt, devCode: data.devCode };
-    } catch {
-      return { ok: false, error: "Unable to start sign-in" };
-    }
-  }, []);
-
-  const verifyEmailAuth = useCallback(
-    async (input: { email: string; code: string; name?: string; phone?: string; intent?: CustomerAuthIntent }): Promise<AuthVerifyResult> => {
-      try {
-        const res = await fetch("/api/customer/auth/email/verify", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify({
-            email: input.email,
-            code: input.code,
-            ...(input.name?.trim() ? { name: input.name.trim() } : {}),
-            ...(input.phone?.trim() ? { phone: input.phone.trim() } : {}),
-            ...(input.intent ? { intent: input.intent } : {}),
-          }),
-        });
-        const data = (await res.json().catch(() => null)) as AuthVerifyResult | null;
-        if (!res.ok || !data?.ok || !data.account) {
-          return { ok: false, error: data?.error ?? "Unable to verify code", code: data?.code };
-        }
-        const av = data.account.avatar === "male" || data.account.avatar === "female" ? data.account.avatar : "";
-        const nextAccount = {
-          id: Number(data.account.id),
-          phoneE164: String(data.account.phoneE164 ?? ""),
-          name: String(data.account.name ?? ""),
-          avatar: av,
-        } as CustomerAccount;
-        setAccount(nextAccount);
-        setStatus("signedIn");
-        return { ok: true, account: nextAccount, expiresAt: data.expiresAt };
-      } catch {
-        return { ok: false, error: "Unable to verify code" };
-      }
-    },
-    [],
-  );
   const accountFetch = useCallback(
     async (path: string, init?: RequestInit & { mutating?: boolean }): Promise<Response> => {
       const headers = new Headers(init?.headers ?? undefined);
@@ -401,8 +346,8 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo<CustomerAccountContextValue>(
-    () => ({ status, account, refresh, startAuth, verifyAuth, startEmailAuth, verifyEmailAuth, signInWithGoogle, logout, accountFetch }),
-    [status, account, refresh, startAuth, verifyAuth, startEmailAuth, verifyEmailAuth, signInWithGoogle, logout, accountFetch],
+    () => ({ status, account, refresh, startAuth, verifyAuth, signInWithGoogle, logout, accountFetch }),
+    [status, account, refresh, startAuth, verifyAuth, signInWithGoogle, logout, accountFetch],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
