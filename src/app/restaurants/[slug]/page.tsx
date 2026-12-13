@@ -11,7 +11,7 @@ import { FavoriteHeroButton } from "@/components/favorite-hero-button";
 import { RecentRestaurantRecorder } from "@/components/recent-restaurant-recorder";
 import { listPublicMerchantOffersForSlug } from "@/db/merchant-offers";
 import { getRestaurant, hasActiveIntegration, hasActiveMerchantAppLink } from "@/db/queries";
-import { cn, formatDistance, formatINR, formatK, isUnrated, priceSymbol } from "@/lib/domain";
+import { cn, formatDistance, formatINR, formatK, isUnrated, priceSymbol, costForOneText } from "@/lib/domain";
 import { recentRestaurantFromDto } from "@/lib/recent-items";
 import { ORDERING_CLOSED_MESSAGE, orderingGateEnforced } from "@/lib/ordering-gate";
 
@@ -158,7 +158,7 @@ export default async function RestaurantPage(props: {
               </span>
               <span className="flex items-center gap-1.5">
                 <Star className="size-4 text-gold-400" />
-                {priceSymbol(r.priceLevel)} for two
+                {costForOneText(r.averageCostForOneCents, r.priceLevel)}
               </span>
             </div>
 

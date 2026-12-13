@@ -57,6 +57,7 @@ interface RestaurantDef {
   rating: number;
   ratingsCount: number;
   priceLevel: number;
+  averageCostForOneCents?: number;
   deliveryMinutes: number;
   distanceKm: number;
   offer: string | null;
@@ -81,6 +82,7 @@ const DATA: RestaurantDef[] = [
     rating: 4.7,
     ratingsCount: 2430,
     priceLevel: 2,
+    averageCostForOneCents: 30000,
     deliveryMinutes: 25,
     distanceKm: 1.2,
     offer: "50% OFF up to ₹120",
@@ -109,6 +111,7 @@ const DATA: RestaurantDef[] = [
     rating: 4.5,
     ratingsCount: 1820,
     priceLevel: 3,
+    averageCostForOneCents: 55000,
     deliveryMinutes: 35,
     distanceKm: 2.4,
     offer: "Flat ₹150 OFF above ₹499",
@@ -137,6 +140,7 @@ const DATA: RestaurantDef[] = [
     rating: 4.8,
     ratingsCount: 960,
     priceLevel: 3,
+    averageCostForOneCents: 55000,
     deliveryMinutes: 30,
     distanceKm: 3.1,
     offer: "Free edamame on ₹799+",
@@ -163,6 +167,7 @@ const DATA: RestaurantDef[] = [
     rating: 4.6,
     ratingsCount: 5210,
     priceLevel: 2,
+    averageCostForOneCents: 30000,
     deliveryMinutes: 25,
     distanceKm: 0.9,
     offer: "20% OFF up to ₹100",
@@ -191,6 +196,7 @@ const DATA: RestaurantDef[] = [
     rating: 4.4,
     ratingsCount: 8640,
     priceLevel: 2,
+    averageCostForOneCents: 30000,
     deliveryMinutes: 30,
     distanceKm: 1.8,
     offer: "₹75 OFF above ₹349",
@@ -218,6 +224,7 @@ const DATA: RestaurantDef[] = [
     rating: 4.7,
     ratingsCount: 1210,
     priceLevel: 2,
+    averageCostForOneCents: 30000,
     deliveryMinutes: 20,
     distanceKm: 1.1,
     offer: null,
@@ -244,6 +251,7 @@ const DATA: RestaurantDef[] = [
     rating: 4.9,
     ratingsCount: 640,
     priceLevel: 2,
+    averageCostForOneCents: 30000,
     deliveryMinutes: 25,
     distanceKm: 2.2,
     offer: "Flat ₹100 OFF above ₹399",
@@ -272,6 +280,7 @@ const DATA: RestaurantDef[] = [
     rating: 4.3,
     ratingsCount: 780,
     priceLevel: 2,
+    averageCostForOneCents: 30000,
     deliveryMinutes: 15,
     distanceKm: 0.6,
     offer: null,
@@ -298,6 +307,7 @@ const DATA: RestaurantDef[] = [
     rating: 4.5,
     ratingsCount: 1530,
     priceLevel: 2,
+    averageCostForOneCents: 30000,
     deliveryMinutes: 25,
     distanceKm: 1.5,
     offer: "Free churros on ₹599+",
@@ -323,6 +333,7 @@ const DATA: RestaurantDef[] = [
     rating: 4.2,
     ratingsCount: 3940,
     priceLevel: 1,
+    averageCostForOneCents: 15000,
     deliveryMinutes: 20,
     distanceKm: 1.0,
     offer: "40% OFF up to ₹80",
@@ -350,6 +361,7 @@ const DATA: RestaurantDef[] = [
     rating: 4.6,
     ratingsCount: 540,
     priceLevel: 3,
+    averageCostForOneCents: 55000,
     deliveryMinutes: 35,
     distanceKm: 3.5,
     offer: null,
@@ -376,6 +388,7 @@ const DATA: RestaurantDef[] = [
     rating: 4.4,
     ratingsCount: 2110,
     priceLevel: 1,
+    averageCostForOneCents: 15000,
     deliveryMinutes: 15,
     distanceKm: 0.8,
     offer: null,

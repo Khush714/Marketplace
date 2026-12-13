@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { Clock3, Heart, Percent, Sparkles, Star } from "lucide-react";
 import { BLUR_DATA } from "@/components/atoms";
 import { Reveal, TiltCard } from "@/components/motion-primitives";
-import { cn, formatDistance, isUnrated, priceSymbol } from "@/lib/domain";
+import { cn, formatDistance, isUnrated, priceSymbol, costForOneText } from "@/lib/domain";
 import { useCustomerAccountOptional } from "@/lib/customer-account";
 import { useFavorites, useProfileReady } from "@/lib/profile";
 import { useToast } from "@/lib/toast";
@@ -203,7 +203,7 @@ export function RestaurantCard({
                 {r.name}
               </h3>
               <span className={cn("shrink-0 pt-0.5 font-semibold text-cream-500", compact ? "text-[11px] sm:text-xs" : "text-xs")}>
-                {priceSymbol(r.priceLevel)}
+                {costForOneText(r.averageCostForOneCents, r.priceLevel)}
               </span>
             </div>
             <p className={cn("truncate text-cream-500", compact ? "mt-0.5 text-[11px] sm:text-[13px]" : "mt-0.5 text-[13px]")}>

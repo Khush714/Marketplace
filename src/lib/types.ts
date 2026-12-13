@@ -12,6 +12,8 @@ export interface RestaurantDto {
   rating: number;
   ratingsCount: number;
   priceLevel: number;
+  /** Average cost for one person in paise; null when not measured. */
+  averageCostForOneCents: number | null;
   deliveryMinutes: number;
   /** Null when the platform has not measured this — render "Nearby", never a guess. */
   distanceKm: number | null;

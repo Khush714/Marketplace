@@ -136,6 +136,7 @@ function toRestaurantDto(r: RestaurantRow): RestaurantDto {
     rating: rating.rating,
     ratingsCount: rating.ratingsCount,
     priceLevel: r.priceLevel,
+    averageCostForOneCents: r.averageCostForOneCents,
     deliveryMinutes: r.deliveryMinutes,
     distanceKm: r.distanceKm,
     offer: r.offer,

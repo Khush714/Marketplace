@@ -8,6 +8,7 @@ import { sql } from "drizzle-orm";
 import {
   bigint,
   boolean,
+  date,
   doublePrecision,
   foreignKey,
   index,
@@ -62,6 +63,12 @@ export const restaurants = pgTable("restaurants", {
   rating: real("rating").notNull().default(4.2),
   ratingsCount: integer("ratings_count").notNull().default(1000),
   priceLevel: integer("price_level").notNull().default(2),
+  /**
+   * Average cost for one person (paise), measured from real order snapshots.
+   * Null means the platform has not measured it — render the price symbol only,
+   * never a guess.
+   */
+  averageCostForOneCents: integer("average_cost_for_one_cents"),
   deliveryMinutes: integer("delivery_minutes").notNull().default(30),
   /**
    * Distance from the customer's locality, when the platform actually knows it.
@@ -1516,6 +1523,11 @@ export const merchantPayoutBatches = pgTable(
     paidAt: timestamp("paid_at", { withTimezone: true }),
     failureCode: text("failure_code"),
     failureMessage: text("failure_message"),
+    scheduleId: integer("schedule_id"),
+    scheduleVersion: integer("schedule_version"),
+    targetProcessingDate: timestamp("target_processing_date", { withTimezone: true }),
+    actualProcessingDate: timestamp("actual_processing_date", { withTimezone: true }),
+    batchType: text("batch_type").notNull().default("scheduled"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -1546,6 +1558,9 @@ export const merchantPayoutBatchLines = pgTable(
     netCents: integer("net_cents").notNull().default(0),
     currency: text("currency").notNull().default("INR"),
     capturedAt: timestamp("captured_at", { withTimezone: true }).notNull(),
+    settlementVersion: integer("settlement_version"),
+    reservedPaise: integer("reserved_paise").notNull().default(0),
+    allocatedPaise: integer("allocated_paise").notNull().default(0),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     // TCS (Tax Collected at Source) u/s 52 — 1% on net taxable value
     tcsCgstCents: integer("tcs_cgst_cents").notNull().default(0),
@@ -1896,3 +1911,177 @@ export const supportMessages = pgTable(
 
 export type SupportThreadRow = typeof supportThreads.$inferSelect;
 export type SupportMessageRow = typeof supportMessages.$inferSelect;
+
+/** Settlement schedules: one active schedule per restaurant, versioned. */
+export const settlementSchedules = pgTable("settlement_schedules", {
+  id: serial("id").primaryKey(),
+  restaurantId: integer("restaurant_id").notNull().unique().references(() => restaurants.id, { onDelete: "cascade" }),
+  cycle: text("cycle").notNull(),
+  weeklyDay: text("weekly_day").notNull().default("FRIDAY"),
+  status: text("status").notNull().default("active"),
+  version: integer("version").notNull().default(1),
+  effectiveFrom: timestamp("effective_from", { withTimezone: true }).notNull().defaultNow(),
+  effectiveTo: timestamp("effective_to", { withTimezone: true }),
+  cutoffPolicyId: integer("cutoff_policy_id"),
+  approvedBy: text("approved_by"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("settlement_schedules_restaurant_idx").on(t.restaurantId)]);
+
+/** Schedule change requests from restaurants. */
+export const settlementScheduleRequests = pgTable("settlement_schedule_requests", {
+  id: serial("id").primaryKey(),
+  restaurantId: integer("restaurant_id").notNull().references(() => restaurants.id, { onDelete: "cascade" }),
+  currentScheduleId: integer("current_schedule_id"),
+  requestedCycle: text("requested_cycle").notNull(),
+  requestedWeeklyDay: text("requested_weekly_day"),
+  requestedEffectiveAt: timestamp("requested_effective_at", { withTimezone: true }),
+  requestedBy: text("requested_by").notNull(),
+  reason: text("reason"),
+  idempotencyKey: text("idempotency_key").notNull().unique(),
+  decision: text("decision"),
+  decisionReason: text("decision_reason"),
+  eligibilitySnapshot: jsonb("eligibility_snapshot").notNull().default({}),
+  policyVersion: text("policy_version"),
+  reviewedBy: text("reviewed_by"),
+  decidedAt: timestamp("decided_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index("settlement_schedule_requests_restaurant_idx").on(t.restaurantId, t.createdAt),
+  index("settlement_schedule_requests_decision_idx").on(t.decision, t.createdAt),
+]);
+
+/** Append-only schedule event history. */
+export const settlementScheduleEvents = pgTable("settlement_schedule_events", {
+  id: serial("id").primaryKey(),
+  restaurantId: integer("restaurant_id").notNull().references(() => restaurants.id, { onDelete: "cascade" }),
+  scheduleId: integer("schedule_id"),
+  eventType: text("event_type").notNull(),
+  previousValues: jsonb("previous_values").notNull().default({}),
+  newValues: jsonb("new_values").notNull().default({}),
+  actor: text("actor"),
+  reason: text("reason"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index("settlement_schedule_events_restaurant_idx").on(t.restaurantId, t.createdAt),
+  index("settlement_schedule_events_schedule_idx").on(t.scheduleId, t.createdAt),
+]);
+
+/** Eligibility evaluations. */
+export const settlementEligibilityEvaluations = pgTable("settlement_eligibility_evaluations", {
+  id: serial("id").primaryKey(),
+  restaurantId: integer("restaurant_id").notNull().references(() => restaurants.id, { onDelete: "cascade" }),
+  requestedCycle: text("requested_cycle").notNull(),
+  eligibilityStatus: text("eligibility_status").notNull(),
+  reasonCodes: jsonb("reason_codes").notNull().default([]),
+  policyVersion: text("policy_version").notNull(),
+  evaluatedAt: timestamp("evaluated_at", { withTimezone: true }).notNull().defaultNow(),
+  nextReviewAt: timestamp("next_review_at", { withTimezone: true }),
+  sourceReferences: jsonb("source_references").notNull().default({}),
+}, (t) => [index("settlement_eligibility_evaluations_restaurant_idx").on(t.restaurantId, t.evaluatedAt)]);
+
+/** Versioned eligibility policies. */
+export const settlementPolicies = pgTable("settlement_policies", {
+  id: serial("id").primaryKey(),
+  cycle: text("cycle").notNull().unique(),
+  cutoffTime: text("cutoff_time").notNull(),
+  eligibilityRules: jsonb("eligibility_rules").notNull().default({}),
+  minimumAmountPaise: integer("minimum_amount_paise").notNull().default(0),
+  maximumAmountPaise: integer("maximum_amount_paise"),
+  active: boolean("active").notNull().default(true),
+  version: integer("version").notNull().default(1),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Processing calendar. */
+export const settlementCalendars = pgTable("settlement_calendar", {
+  calendarDate: date("calendar_date").notNull(),
+  region: text("region").notNull().default("IN"),
+  processingRail: text("processing_rail").notNull().default("upi_imps"),
+  isProcessingDay: boolean("is_processing_day").notNull().default(true),
+  holidayName: text("holiday_name"),
+  calendarVersion: integer("calendar_version").notNull().default(1),
+  source: text("source"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index("settlement_calendar_date_idx").on(t.calendarDate, t.isProcessingDay),
+]);
+
+/** Marketplace payout instructions: authoritative transfer intent. */
+export const marketplacePayoutInstructions = pgTable("marketplace_payout_instructions", {
+  id: serial("id").primaryKey(),
+  restaurantId: integer("restaurant_id").notNull().references(() => restaurants.id, { onDelete: "cascade" }),
+  batchId: uuid("batch_id"),
+  payoutReference: text("payout_reference").notNull().unique(),
+  idempotencyKey: text("idempotency_key").notNull().unique(),
+  amountPaise: integer("amount_paise").notNull(),
+  currency: text("currency").notNull().default("INR"),
+  destinationReference: text("destination_reference").notNull(),
+  provider: text("provider"),
+  providerPayoutId: text("provider_payout_id"),
+  status: text("status").notNull().default("created"),
+  failureReason: text("failure_reason"),
+  reversalReference: text("reversal_reference"),
+  bankUtr: text("bank_utr"),
+  initiatedAt: timestamp("initiated_at", { withTimezone: true }),
+  completedAt: timestamp("completed_at", { withTimezone: true }),
+  sourceUpdatedAt: timestamp("source_updated_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index("marketplace_payout_instructions_restaurant_idx").on(t.restaurantId, t.createdAt),
+  index("marketplace_payout_instructions_status_idx").on(t.status),
+]);
+
+/** Append-only payout event history. */
+export const marketplacePayoutEvents = pgTable("marketplace_payout_events", {
+  id: serial("id").primaryKey(),
+  payoutId: integer("payout_id").notNull().references(() => marketplacePayoutInstructions.id, { onDelete: "cascade" }),
+  eventType: text("event_type").notNull(),
+  previousStatus: text("previous_status"),
+  newStatus: text("new_status").notNull(),
+  source: text("source").notNull(),
+  providerReference: text("provider_reference"),
+  actor: text("actor"),
+  reason: text("reason"),
+  eventTimestamp: timestamp("event_timestamp", { withTimezone: true }).notNull().defaultNow(),
+  idempotencyKey: text("idempotency_key"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("marketplace_payout_events_payout_idx").on(t.payoutId, t.eventTimestamp)]);
+
+/** Append-only settlement event history. */
+export const settlementEvents = pgTable("settlement_events", {
+  id: serial("id").primaryKey(),
+  restaurantId: integer("restaurant_id").notNull().references(() => restaurants.id, { onDelete: "cascade" }),
+  settlementId: integer("settlement_id"),
+  externalId: text("external_id").notNull(),
+  eventType: text("event_type").notNull(),
+  previousValues: jsonb("previous_values").notNull().default({}),
+  newValues: jsonb("new_values").notNull().default({}),
+  actor: text("actor"),
+  reason: text("reason"),
+  sourceSystem: text("source_system").notNull(),
+  eventTimestamp: timestamp("event_timestamp", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index("settlement_events_restaurant_idx").on(t.restaurantId, t.eventTimestamp),
+  index("settlement_events_external_idx").on(t.externalId, t.eventTimestamp),
+]);
+
+/** Immutable financial audit events. */
+export const financialAuditEvents = pgTable("financial_audit_events", {
+  id: serial("id").primaryKey(),
+  restaurantId: integer("restaurant_id").notNull().references(() => restaurants.id, { onDelete: "cascade" }),
+  eventType: text("event_type").notNull(),
+  entityType: text("entity_type").notNull(),
+  entityId: text("entity_id").notNull(),
+  previousValues: jsonb("previous_values").notNull().default({}),
+  newValues: jsonb("new_values").notNull().default({}),
+  actor: text("actor").notNull(),
+  reason: text("reason"),
+  sourceSystem: text("source_system").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index("financial_audit_events_restaurant_idx").on(t.restaurantId, t.createdAt),
+  index("financial_audit_events_entity_idx").on(t.entityType, t.entityId, t.createdAt),
+]);

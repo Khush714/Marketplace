@@ -151,13 +151,13 @@ function AvailabilityChips({ sp, goto, className }: { sp: Sp; goto: Goto; classN
 function PriceChips({ sp, goto }: { sp: Sp; goto: Goto }) {
   const active = parsePriceLevel(sp.price);
   return (
-    <div className="flex shrink-0 flex-wrap gap-2" role="group" aria-label="Cost for two">
+    <div className="flex shrink-0 flex-wrap gap-2" role="group" aria-label="Cost per person">
       {PRICE_LEVELS.map((level) => (
         <FilterChip
           key={level}
           active={active === level}
           onClick={() => goto({ price: active === level ? undefined : String(level) })}
-          label={`Cost for two ${priceSymbol(level)}`}
+          label={`Cost per person ${priceSymbol(level)}`}
         >
           {priceSymbol(level)}
         </FilterChip>
@@ -348,7 +348,7 @@ function FilterSheet({
           <AvailabilityChips sp={sp} goto={goto} />
         </div>
 
-        <p className="mb-2 text-[11px] font-bold uppercase tracking-[0.16em] text-cream-500">Cost for two</p>
+        <p className="mb-2 text-[11px] font-bold uppercase tracking-[0.16em] text-cream-500">Cost per person</p>
         <div className="mb-6">
           <PriceChips sp={sp} goto={goto} />
         </div>

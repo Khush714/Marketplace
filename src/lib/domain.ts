@@ -16,6 +16,17 @@ export function priceSymbol(level: number): string {
   return "₹".repeat(Math.max(1, Math.min(4, level)));
 }
 
+/**
+ * Average cost for one person. Falls back to the price symbol when the
+ * platform has not measured a real amount.
+ */
+export function costForOneText(cents: number | null, priceLevel: number): string {
+  if (cents != null && cents > 0) {
+    return `₹${Math.round(cents / 100)} per person`;
+  }
+  return `${priceSymbol(priceLevel)} per person`;
+}
+
 export function greetingFor(date = new Date()): string {
   const h = date.getHours();
   if (h < 5) return "Up late";
