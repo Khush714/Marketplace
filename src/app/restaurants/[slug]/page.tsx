@@ -109,7 +109,7 @@ export default async function RestaurantPage(props: {
           <div className="absolute inset-0 bg-[radial-gradient(80%_60%_at_50%_100%,rgba(255,110,60,0.12),transparent_70%)]" />
 
           {/* floating controls */}
-          <div className="absolute inset-x-0 top-0 z-10 mx-auto flex max-w-5xl items-center justify-between px-4 pt-4 md:px-6">
+          <div className="absolute inset-x-0 top-0 z-10 flex max-w-5xl items-center justify-between px-4 pt-4 md:mx-0 md:max-w-none md:px-6">
             <Link
               href="/restaurants"
               aria-label="Back to restaurants"
@@ -216,7 +216,7 @@ export default async function RestaurantPage(props: {
       </section>
 
       {/* ------------------------- menu + side cart ------------------------ */}
-      <div className="mx-auto mt-6 max-w-5xl px-4 md:mt-5 md:px-6 lg:grid lg:grid-cols-[minmax(0,1fr)_300px] lg:gap-5">
+      <div className="mx-auto mt-6 max-w-5xl px-4 md:mx-0 md:max-w-none md:mt-5 md:px-6 lg:grid lg:grid-cols-[minmax(0,1fr)_300px] lg:gap-5">
         <div className="min-w-0">
           {orderingClosed && (
             <div className="mb-5 flex items-start gap-3 rounded-2xl border border-ember-400/20 bg-ember-500/[0.07] px-4 py-3.5">

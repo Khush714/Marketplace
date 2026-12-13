@@ -62,7 +62,7 @@ export function HomeHero({ restaurantCount }: { restaurantCount: number }) {
   }, []);
 
   return (
-    <section className="relative mx-auto max-w-6xl px-4 pt-6 md:px-6 md:pt-10">
+    <section className="relative mx-auto max-w-6xl px-4 pt-6 md:mx-0 md:max-w-none md:px-6 md:pt-10">
       {/* Focal glow — a brightness accent, not a second motion source.
           This was a second full-width morphing aurora field, running the same
           `animate-morph`/`animate-aurora` pair as the global ambience with a
