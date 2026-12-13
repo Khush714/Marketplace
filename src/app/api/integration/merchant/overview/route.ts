@@ -21,21 +21,32 @@ function cors(res: Response, origin: string | null): NextResponse {
 
 export async function GET(req: NextRequest) {
   const origin = req.headers.get("origin");
-  const blocked = guardBudget(req, "merchantServiceRead");
-  if (blocked) return cors(blocked, origin);
-  const auth = await authenticateMerchantApp(req);
-  if (!auth) return cors(unauthenticatedMerchantApp(), origin);
-  const [restaurant, overview, feedback] = await Promise.all([
-    getRestaurantManageById(auth.restaurantId),
-    getMerchantOrderSummary(auth.restaurantId),
-    orderFeedbackSummary(auth.restaurantId),
-  ]);
-  if (!restaurant) return cors(Response.json({ ok: false, error: "Merchant not found" }, { status: 404 }), origin);
-  return cors(
-    Response.json(
-      { ok: true, restaurant, overview: { ...overview, feedback } },
-      { headers: { "Cache-Control": "no-store" } },
-    ),
-    origin,
-  );
+  try {
+    const blocked = guardBudget(req, "merchantServiceRead");
+    if (blocked) return cors(blocked, origin);
+    const auth = await authenticateMerchantApp(req);
+    if (!auth) return cors(unauthenticatedMerchantApp(), origin);
+
+    const [restaurant, overview, feedback] = await Promise.all([
+      getRestaurantManageById(auth.restaurantId),
+      getMerchantOrderSummary(auth.restaurantId),
+      orderFeedbackSummary(auth.restaurantId),
+    ]);
+
+    if (!restaurant) return cors(Response.json({ ok: false, error: "Merchant not found" }, { status: 404 }), origin);
+
+    return cors(
+      Response.json(
+        { ok: true, restaurant, overview: { ...overview, feedback } },
+        { headers: { "Cache-Control": "no-store" } },
+      ),
+      origin,
+    );
+  } catch (err) {
+    console.error("[merchant/overview] unexpected error:", err);
+    return cors(
+      Response.json({ ok: false, error: "Internal server error" }, { status: 500 }),
+      origin,
+    );
+  }
 }

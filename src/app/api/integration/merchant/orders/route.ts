@@ -65,75 +65,85 @@ function fulfilmentErrorResponse(reason: string, origin: string | null) {
 /** Server-to-server order inbox. Tenant identity is resolved from the business-scoped bearer token. */
 export async function GET(req: NextRequest) {
   const origin = req.headers.get("origin");
-  const blocked = guardBudget(req, "merchantServiceRead");
-  if (blocked) return cors(blocked, origin);
-  const auth = await authenticateMerchantApp(req);
-  if (!auth) return cors(unauthenticatedMerchantApp(), origin);
-  const params = req.nextUrl.searchParams;
-  const rawStatus = params.get("status") ?? "active";
-  if (!(rawStatus === "active" || rawStatus === "all" || rawStatus === "cancelled" || isStatus(rawStatus))) {
-    return cors(Response.json({ ok: false, error: "Invalid status filter" }, { status: 400 }), origin);
+  try {
+    const blocked = guardBudget(req, "merchantServiceRead");
+    if (blocked) return cors(blocked, origin);
+    const auth = await authenticateMerchantApp(req);
+    if (!auth) return cors(unauthenticatedMerchantApp(), origin);
+    const params = req.nextUrl.searchParams;
+    const rawStatus = params.get("status") ?? "active";
+    if (!(rawStatus === "active" || rawStatus === "all" || rawStatus === "cancelled" || isStatus(rawStatus))) {
+      return cors(Response.json({ ok: false, error: "Invalid status filter" }, { status: 400 }), origin);
+    }
+    const page = Math.min(1000, Math.max(1, Number(params.get("page")) || 1));
+    const limit = Math.min(50, Math.max(1, Number(params.get("limit")) || 20));
+    const search = (params.get("search") ?? "").trim().slice(0, 64);
+    const fromText = params.get("from") ?? "",
+      toText = params.get("to") ?? "";
+    const from = /^\d{4}-\d{2}-\d{2}$/.test(fromText) ? new Date(`${fromText}T00:00:00+05:30`) : undefined;
+    const toExclusive = /^\d{4}-\d{2}-\d{2}$/.test(toText) ? new Date(new Date(`${toText}T00:00:00+05:30`).getTime() + 86_400_000) : undefined;
+    const result = await listMerchantOrders(auth.restaurantId, { status: rawStatus, page, limit, ...(search ? { search } : {}), ...(from ? { from } : {}), ...(toExclusive ? { toExclusive } : {}) });
+    if (!result) return cors(Response.json({ ok: false, error: "Merchant not found" }, { status: 404 }), origin);
+    return cors(Response.json({ ok: true, ...result }, { headers: { "Cache-Control": "no-store" } }), origin);
+  } catch (err) {
+    console.error("[merchant/orders] unexpected error:", err);
+    return cors(Response.json({ ok: false, error: "Internal server error" }, { status: 500 }), origin);
   }
-  const page = Math.min(1000, Math.max(1, Number(params.get("page")) || 1));
-  const limit = Math.min(50, Math.max(1, Number(params.get("limit")) || 20));
-  const search = (params.get("search") ?? "").trim().slice(0, 64);
-  const fromText = params.get("from") ?? "",
-    toText = params.get("to") ?? "";
-  const from = /^\d{4}-\d{2}-\d{2}$/.test(fromText) ? new Date(`${fromText}T00:00:00+05:30`) : undefined;
-  const toExclusive = /^\d{4}-\d{2}-\d{2}$/.test(toText) ? new Date(new Date(`${toText}T00:00:00+05:30`).getTime() + 86_400_000) : undefined;
-  const result = await listMerchantOrders(auth.restaurantId, { status: rawStatus, page, limit, ...(search ? { search } : {}), ...(from ? { from } : {}), ...(toExclusive ? { toExclusive } : {}) });
-  if (!result) return cors(Response.json({ ok: false, error: "Merchant not found" }, { status: 404 }), origin);
-  return cors(Response.json({ ok: true, ...result }, { headers: { "Cache-Control": "no-store" } }), origin);
 }
 
 export async function PATCH(req: NextRequest) {
   const origin = req.headers.get("origin");
-  const blocked = guardBudget(req, "merchantServiceWrite");
-  if (blocked) return cors(blocked, origin);
-  const auth = await authenticateMerchantApp(req);
-  if (!auth) return cors(unauthenticatedMerchantApp(), origin);
-  const parsed = await readJsonBody(req);
-  if (!parsed.ok) return cors(parsed.response, origin);
-  const body = parsed.body;
-  if (!body || typeof body !== "object" || Array.isArray(body)) return cors(Response.json({ ok: false, error: "Invalid request" }, { status: 400 }), origin);
-  const record = body as Record<string, unknown>;
-  const orderCode = typeof record.orderCode === "string" ? record.orderCode.trim() : "";
-  if (!/^[A-Za-z0-9_-]{4,64}$/.test(orderCode)) {
-    return cors(Response.json({ ok: false, error: "Invalid order reference" }, { status: 400 }), origin);
-  }
-
-  // Fulfilment-only update: the merchant is changing pickup ↔ delivery, not
-  // advancing the status. Status changes keep using the transition path below.
-  if (record.fulfilment !== undefined) {
-    if (typeof record.fulfilment !== "string" || !(MERCHANT_FULFILMENTS as readonly string[]).includes(record.fulfilment)) {
-      return cors(Response.json({ ok: false, error: "Choose pickup or delivery" }, { status: 400 }), origin);
+  try {
+    const blocked = guardBudget(req, "merchantServiceWrite");
+    if (blocked) return cors(blocked, origin);
+    const auth = await authenticateMerchantApp(req);
+    if (!auth) return cors(unauthenticatedMerchantApp(), origin);
+    const parsed = await readJsonBody(req);
+    if (!parsed.ok) return cors(parsed.response, origin);
+    const body = parsed.body;
+    if (!body || typeof body !== "object" || Array.isArray(body)) return cors(Response.json({ ok: false, error: "Invalid request" }, { status: 400 }), origin);
+    const record = body as Record<string, unknown>;
+    const orderCode = typeof record.orderCode === "string" ? record.orderCode.trim() : "";
+    if (!/^[A-Za-z0-9_-]{4,64}$/.test(orderCode)) {
+      return cors(Response.json({ ok: false, error: "Invalid order reference" }, { status: 400 }), origin);
     }
-    const addressText = typeof record.addressText === "string" ? record.addressText.trim().slice(0, 500) : "";
-    const result = await updateMerchantOrderFulfilment({
+
+    // Fulfilment-only update: the merchant is changing pickup ↔ delivery, not
+    // advancing the status. Status changes keep using the transition path below.
+    if (record.fulfilment !== undefined) {
+      if (typeof record.fulfilment !== "string" || !(MERCHANT_FULFILMENTS as readonly string[]).includes(record.fulfilment)) {
+        return cors(Response.json({ ok: false, error: "Choose pickup or delivery" }, { status: 400 }), origin);
+      }
+      const addressText = typeof record.addressText === "string" ? record.addressText.trim().slice(0, 500) : "";
+      const result = await updateMerchantOrderFulfilment({
+        restaurantId: auth.restaurantId,
+        orderCode,
+        fulfilment: record.fulfilment as MerchantFulfilment,
+        ...(addressText ? { addressText } : {}),
+      });
+      if (!result.ok) return fulfilmentErrorResponse(result.reason, origin);
+      return cors(Response.json({ ok: true, order: result.order }, { headers: { "Cache-Control": "no-store" } }), origin);
+    }
+
+    const expectedStatus = record.expectedStatus;
+    const nextStatus = record.nextStatus;
+    const prepMinutes = record.prepMinutes === undefined ? undefined : Number(record.prepMinutes);
+    const reason = typeof record.reason === "string" ? record.reason.trim().slice(0, 250) : "";
+    if (!/^[A-Za-z0-9_-]{4,64}$/.test(orderCode) || !isStatus(expectedStatus) || !isStatus(nextStatus)) {
+      return cors(Response.json({ ok: false, error: "Invalid order transition request" }, { status: 400 }), origin);
+    }
+    const result = await transitionMerchantOrder({
       restaurantId: auth.restaurantId,
       orderCode,
-      fulfilment: record.fulfilment as MerchantFulfilment,
-      ...(addressText ? { addressText } : {}),
+      expectedStatus,
+      nextStatus,
+      ...(prepMinutes === undefined ? {} : { prepMinutes }),
+      ...(reason ? { reason } : {}),
     });
-    if (!result.ok) return fulfilmentErrorResponse(result.reason, origin);
+    if (!result.ok) return errorResponse(result.reason, origin);
     return cors(Response.json({ ok: true, order: result.order }, { headers: { "Cache-Control": "no-store" } }), origin);
+  } catch (err) {
+    console.error("[merchant/orders] unexpected error:", err);
+    return cors(Response.json({ ok: false, error: "Internal server error" }, { status: 500 }), origin);
   }
-
-  const expectedStatus = record.expectedStatus;
-  const nextStatus = record.nextStatus;
-  const prepMinutes = record.prepMinutes === undefined ? undefined : Number(record.prepMinutes);
-  const reason = typeof record.reason === "string" ? record.reason.trim().slice(0, 250) : "";
-  if (!/^[A-Za-z0-9_-]{4,64}$/.test(orderCode) || !isStatus(expectedStatus) || !isStatus(nextStatus)) {
-    return cors(Response.json({ ok: false, error: "Invalid order transition request" }, { status: 400 }), origin);
-  }
-  const result = await transitionMerchantOrder({
-    restaurantId: auth.restaurantId,
-    orderCode,
-    expectedStatus,
-    nextStatus,
-    ...(prepMinutes === undefined ? {} : { prepMinutes }),
-    ...(reason ? { reason } : {}),
-  });
-  if (!result.ok) return errorResponse(result.reason, origin);
-  return cors(Response.json({ ok: true, order: result.order }, { headers: { "Cache-Control": "no-store" } }), origin);
 }
