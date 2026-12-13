@@ -17,14 +17,15 @@ export function priceSymbol(level: number): string {
 }
 
 /**
- * Average cost for one person. Falls back to the price symbol when the
- * platform has not measured a real amount.
+ * Average cost for one person. Shows a measured rupee amount when the
+ * platform has one; otherwise falls back to the price symbol alone so
+ * unmeasured kitchens keep the compact look they had before.
  */
 export function costForOneText(cents: number | null, priceLevel: number): string {
   if (cents != null && cents > 0) {
     return `₹${Math.round(cents / 100)} per person`;
   }
-  return `${priceSymbol(priceLevel)} per person`;
+  return priceSymbol(priceLevel);
 }
 
 export function greetingFor(date = new Date()): string {
