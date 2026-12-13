@@ -14,20 +14,35 @@ export async function OPTIONS(req: NextRequest) {
 
 async function proxy(req: NextRequest, target: string): Promise<NextResponse> {
   const origin = req.headers.get("origin");
-  const auth = await authenticateMerchantApp(req);
+  let auth: { restaurantId: number; businessId: string } | null;
+  try {
+    auth = await authenticateMerchantApp(req);
+  } catch {
+    return withMerchantCors(new NextResponse(JSON.stringify({ ok: false, error: "Internal server error" }), { status: 500 }), origin);
+  }
   if (!auth) return withMerchantCors(new NextResponse(JSON.stringify({ ok: false, error: "Marketplace link is missing or expired. Connect this business again." }), { status: 401 }), origin);
 
-  const url = new URL(target, req.url);
+  let url: URL;
+  try {
+    url = new URL(target, req.nextUrl.origin);
+  } catch {
+    return withMerchantCors(new NextResponse(JSON.stringify({ ok: false, error: "Internal server error" }), { status: 500 }), origin);
+  }
   url.search = req.nextUrl.search;
 
-  const res = await fetch(url.toString(), {
-    method: req.method,
-    headers: {
-      "Authorization": req.headers.get("Authorization") || "",
-      "Content-Type": "application/json",
-    },
-    body: req.method !== "GET" ? await req.text() : undefined,
-  });
+  let res: Response;
+  try {
+    res = await fetch(url.toString(), {
+      method: req.method,
+      headers: {
+        "Authorization": req.headers.get("Authorization") || "",
+        "Content-Type": "application/json",
+      },
+      body: req.method !== "GET" ? await req.text() : undefined,
+    });
+  } catch {
+    return withMerchantCors(new NextResponse(JSON.stringify({ ok: false, error: "Upstream unavailable" }), { status: 502 }), origin);
+  }
 
   const data = await res.json().catch(() => ({}));
   const res2 = NextResponse.json(data, { status: res.status });
