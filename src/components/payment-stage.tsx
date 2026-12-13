@@ -85,6 +85,14 @@ export function PaymentStage({
   if (typeof document === "undefined" || !target) return null;
 
   const amount = formatINR(target.amountCents);
+  const gstCents = target.totalGstCents ?? 0;
+  const gstRateBps = target.gstRateBps ?? 0;
+  const cgstCents = target.cgstCents ?? 0;
+  const igstCents = target.igstCents ?? 0;
+  const gstLabel =
+    gstCents > 0
+      ? `Incl. GST ${formatINR(gstCents)}${gstRateBps ? ` (${(gstRateBps / 100).toFixed(gstRateBps % 100 === 0 ? 0 : 2)}%)` : ""}${cgstCents > 0 ? " CGST+SGST" : igstCents > 0 ? " IGST" : ""}`
+      : null;
 
   return createPortal(
     <div className="fixed inset-0 z-[90] overflow-y-auto bg-void">
@@ -141,7 +149,12 @@ export function PaymentStage({
               <p className="mt-7 font-display text-4xl font-bold tabular-nums text-cream-50">
                 {amount}
               </p>
-              <p className="mt-1 text-xs text-cream-500">
+              {gstLabel && (
+                <p className="mt-2 inline-flex rounded-full bg-ember-500/15 px-3 py-1 text-[12px] font-semibold text-ember-200 ring-1 ring-ember-400/25">
+                  {gstLabel}
+                </p>
+              )}
+              <p className="mt-2 text-xs text-cream-500">
                 {target.mode === "dev"
                   ? "Test mode — no real money moves"
                   : phase === "refunded"

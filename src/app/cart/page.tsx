@@ -3,20 +3,85 @@
 import Image from "next/image";
 import Link from "next/link";
 import { createPortal } from "react-dom";
-import { ArrowLeft, ArrowRight, BadgePercent, ShoppingBag, Trash2, TriangleAlert, Truck } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ArrowLeft, ArrowRight, BadgePercent, ReceiptText, ShoppingBag, Trash2, TriangleAlert, Truck } from "lucide-react";
 import { AddButton } from "@/components/add-button";
 import { BLUR_DATA, EmptyState, VegDot } from "@/components/atoms";
 import { AnimatedPrice } from "@/components/motion-primitives";
 import { estimateBill, formatINR, withLoc } from "@/lib/domain";
-import { useCart, cartModifierTotalCents } from "@/lib/cart";
+import { useCart, cartModifierTotalCents, type CartItem } from "@/lib/cart";
 import { useLocation } from "@/lib/location";
 import { useMenuAvailability } from "@/lib/menu-availability";
 import { availableCartSubtotalCents, cartItemIsSoldOut } from "@/lib/menu-availability-core";
+
+/** Authoritative bill fields the cart mirrors from `/api/orders/bill`. */
+type CartBill = {
+  totalCents: number;
+  deliveryFeeCents: number;
+  platformFeeCents: number;
+  totalGstCents?: number;
+  gstRateBps?: number;
+  cgstCents?: number;
+  igstCents?: number;
+};
 
 export default function CartPage() {
   const cart = useCart();
   const { locality } = useLocation();
   const availability = useMenuAvailability(cart.restaurantSlug);
+  const [billPreview, setBillPreview] = useState<{ key: string; bill: CartBill } | null>(null);
+
+  const soldOutLines = cart.hydrated ? cart.items.filter((i) => cartItemIsSoldOut(availability, i.menuItemId)) : [];
+  const activeSubtotalCents = cart.hydrated ? availableCartSubtotalCents(cart.items, availability) : 0;
+  const activeItemCount = cart.hydrated
+    ? cart.items.filter((i) => !cartItemIsSoldOut(availability, i.menuItemId)).reduce((count, i) => count + i.quantity, 0)
+    : 0;
+
+  // Identity of the cart the preview was requested for. A preview from an older
+  // cart never drives the total; it waits until the current request lands.
+  const billKey =
+    cart.hydrated && cart.restaurantSlug && activeSubtotalCents > 0
+      ? `${cart.restaurantSlug}:${JSON.stringify(
+          cart.items.map((i) => [
+            i.menuItemId,
+            i.quantity,
+            i.priceCents,
+            (i.modifiers ?? []).map((m) => [m.optionId, m.quantity]),
+          ]),
+        )}`
+      : "";
+
+  // The cart is a preview, never a price authority: ask the same bill endpoint
+  // checkout uses so GST/fees/total here cannot disagree with what is charged.
+  useEffect(() => {
+    if (!billKey || !cart.restaurantSlug) return;
+    const items = cart.items
+      .filter((i) => !cartItemIsSoldOut(availability, i.menuItemId))
+      .map((i: CartItem) => ({
+        menuItemId: i.menuItemId,
+        quantity: i.quantity,
+        priceCents: i.priceCents,
+        modifiers: (i.modifiers ?? []).map((m) => ({ optionId: m.optionId, quantity: m.quantity })),
+      }));
+    if (items.length === 0) return;
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const res = await fetch("/api/orders/bill", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ restaurantSlug: cart.restaurantSlug, items, applyOffer: false, promoCode: "" }),
+          signal: controller.signal,
+        });
+        const data = (await res.json().catch(() => null)) as { ok?: boolean; bill?: CartBill } | null;
+        if (controller.signal.aborted) return;
+        setBillPreview(data?.ok && data.bill ? { key: billKey, bill: data.bill } : null);
+      } catch {
+        /* keep the local estimate */
+      }
+    })();
+    return () => controller.abort();
+  }, [billKey, cart.restaurantSlug, cart.items, availability]);
 
   if (!cart.hydrated) {
     return (
@@ -51,12 +116,15 @@ export default function CartPage() {
     );
   }
 
-  const soldOutLines = cart.items.filter((i) => cartItemIsSoldOut(availability, i.menuItemId));
-  const activeSubtotalCents = availableCartSubtotalCents(cart.items, availability);
-  const activeItemCount = cart.items
-    .filter((i) => !cartItemIsSoldOut(availability, i.menuItemId))
-    .reduce((count, i) => count + i.quantity, 0);
-  const bill = estimateBill(activeSubtotalCents);
+  const estimate = estimateBill(activeSubtotalCents);
+  const serverBill = billPreview?.key === billKey ? billPreview.bill : null;
+  const deliveryFeeCents = serverBill?.deliveryFeeCents ?? estimate.deliveryFee;
+  const platformFeeCents = serverBill?.platformFeeCents ?? estimate.platformFee;
+  const totalCents = serverBill?.totalCents ?? estimate.total;
+  const gstCents = serverBill?.totalGstCents ?? 0;
+  const gstRateBps = serverBill?.gstRateBps ?? 0;
+  const cgstCents = serverBill?.cgstCents ?? 0;
+  const igstCents = serverBill?.igstCents ?? 0;
 
   return (
     <div className="mx-auto max-w-6xl px-4 pb-40 pt-6 md:px-6 md:pb-12 md:pt-9">
@@ -176,21 +244,30 @@ export default function CartPage() {
                   <Truck className="size-3.5" /> Delivery fee
                 </dt>
                 <dd className="font-semibold tabular-nums">
-                  {bill.freeDelivery ? (
+                  {deliveryFeeCents === 0 ? (
                     <span className="text-mint-400">FREE</span>
                   ) : (
-                    <span className="text-cream-50">{formatINR(bill.deliveryFee)}</span>
+                    <span className="text-cream-50">{formatINR(deliveryFeeCents)}</span>
                   )}
                 </dd>
               </div>
               <div className="flex items-center justify-between">
                 <dt className="text-cream-400">Platform fee</dt>
-                <dd className="font-semibold text-cream-50 tabular-nums">{formatINR(bill.platformFee)}</dd>
+                <dd className="font-semibold text-cream-50 tabular-nums">{formatINR(platformFeeCents)}</dd>
               </div>
-              {!bill.freeDelivery && (
+              {deliveryFeeCents > 0 && (
                 <p className="rounded-xl bg-mint-500/8 px-3 py-2 text-xs text-mint-400">
                   Add {formatINR(49900 - activeSubtotalCents)} more for free delivery
                 </p>
+              )}
+              {gstCents > 0 && (
+                <div className="flex items-center justify-between rounded-xl bg-ember-500/10 px-3 py-2 ring-1 ring-ember-400/20">
+                  <dt className="flex items-center gap-1.5 font-medium text-ember-200">
+                    <ReceiptText className="size-3.5" />
+                    GST{gstRateBps ? ` (${(gstRateBps / 100).toFixed(gstRateBps % 100 === 0 ? 0 : 2)}%)` : ""}{cgstCents > 0 ? " (CGST+SGST)" : igstCents > 0 ? " (IGST)" : ""}
+                  </dt>
+                  <dd className="font-semibold text-ember-100 tabular-nums">{formatINR(gstCents)}</dd>
+                </div>
               )}
               <div className="flex items-center gap-1.5 rounded-xl bg-chili-500/8 px-3 py-2 text-xs text-chili-300">
                 <BadgePercent className="size-3.5 shrink-0" />
@@ -199,7 +276,10 @@ export default function CartPage() {
             </dl>
             <div className="mt-4 flex items-center justify-between border-t border-white/10 pt-4">
               <span className="font-display text-base font-bold text-cream-50">To pay</span>
-              <AnimatedPrice cents={bill.total} className="font-display text-xl font-bold text-cream-50" />
+              <div className="text-right">
+                <AnimatedPrice cents={totalCents} className="font-display text-xl font-bold text-cream-50" />
+                {gstCents > 0 && <p className="mt-0.5 text-[11px] font-medium text-ember-300">Includes GST {formatINR(gstCents)}</p>}
+              </div>
             </div>
           </div>
 
@@ -225,7 +305,8 @@ export default function CartPage() {
             >
               <span className="text-left leading-tight">
                 <span className="block text-[11px] font-medium text-white/75">{activeItemCount} items</span>
-                <AnimatedPrice cents={bill.total} className="block text-base font-bold" />
+                <AnimatedPrice cents={totalCents} className="block text-base font-bold" />
+                {gstCents > 0 && <span className="block text-[10px] font-medium text-white/75">incl. GST {formatINR(gstCents)}</span>}
               </span>
               <span className="flex items-center gap-1.5 text-sm">
                 Checkout <ArrowRight className="size-4.5" />

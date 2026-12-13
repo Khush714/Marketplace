@@ -45,6 +45,11 @@ export interface PaymentTarget {
   payeeName: string;
   customerName: string;
   phone: string;
+  /** Display-only GST breakdown (server-computed). */
+  totalGstCents?: number;
+  gstRateBps?: number;
+  cgstCents?: number;
+  igstCents?: number;
 }
 
 interface CheckoutResponse {
