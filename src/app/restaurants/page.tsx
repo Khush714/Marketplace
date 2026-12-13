@@ -54,7 +54,7 @@ export default async function RestaurantsPage(props: { searchParams: Promise<Bro
   const restaurants = await browseRestaurants(filters);
 
   return (
-    <div className="mx-auto max-w-6xl px-4 pb-10 pt-4 md:px-6 md:pt-7">
+    <div className="mx-auto max-w-6xl px-4 pb-10 pt-4 md:mx-0 md:max-w-none md:px-6 md:pt-7">
       <header className="mb-3 md:mb-5">
         <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-ember-400">Discover</p>
         <h1 className="mt-1 font-display text-[26px] font-bold tracking-tight text-cream-50 md:mt-1.5 md:text-4xl">

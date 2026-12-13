@@ -71,7 +71,7 @@ export default function PartnerMerchantAppPage() {
     finally { setBusy(false); }
   }
 
-  return <div className="mx-auto max-w-4xl px-4 pb-12 pt-6 md:px-6 md:pt-9">
+  return <div className="mx-auto max-w-4xl px-4 pb-12 pt-6 md:mx-0 md:max-w-none md:px-6 md:pt-9">
     <div className="flex flex-wrap items-start justify-between gap-4">
       <div><p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.22em] text-ember-400"><Link2 className="size-3.5" /> Savour partner tools</p><h1 className="mt-1.5 font-display text-3xl font-bold tracking-tight text-cream-50 md:text-4xl">Merchant App connection</h1><p className="mt-2 max-w-xl text-sm leading-relaxed text-cream-400">Connect this Marketplace listing to Savour Merchant so menu changes, incoming orders, and order status updates use the same Marketplace records.</p></div>
       <Link href="/partner" className="press rounded-xl bg-white/8 px-4 py-2.5 text-xs font-semibold text-cream-200 transition-colors hover:bg-white/12">Back to partner tools</Link>

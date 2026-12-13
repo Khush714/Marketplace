@@ -28,7 +28,7 @@ export default function SignupPage() {
   }, [account.status, signedIn]);
 
   return (
-    <main className="mx-auto max-w-3xl px-4 pb-16 pt-8 md:px-6 md:pt-12">
+    <main className="mx-auto max-w-3xl px-4 pb-16 pt-8 md:mx-0 md:max-w-none md:px-6 md:pt-12">
       <ReferralLandingBanner />
 
       <p className="inline-flex items-center gap-1.5 rounded-full bg-mint-500/12 px-3 py-1 text-[11px] font-bold uppercase tracking-[0.18em] text-mint-300">

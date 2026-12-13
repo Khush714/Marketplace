@@ -85,7 +85,7 @@ export default function CartPage() {
 
   if (!cart.hydrated) {
     return (
-      <div className="mx-auto max-w-6xl px-4 pb-10 pt-8 md:px-6">
+      <div className="mx-auto max-w-6xl px-4 pb-10 pt-8 md:mx-0 md:max-w-none md:px-6">
         <div className="skeleton h-8 w-48" />
         <div className="mt-8 space-y-4">
           {[0, 1].map((i) => (
@@ -98,7 +98,7 @@ export default function CartPage() {
 
   if (cart.items.length === 0) {
     return (
-      <div className="mx-auto max-w-3xl px-4 pb-10 pt-14 md:px-6">
+      <div className="mx-auto max-w-3xl px-4 pb-10 pt-14 md:mx-0 md:max-w-none md:px-6">
         <EmptyState
           icon={<ShoppingBag className="size-6" />}
           title="Your cart is craving food"
@@ -127,7 +127,7 @@ export default function CartPage() {
   const igstCents = serverBill?.igstCents ?? 0;
 
   return (
-    <div className="mx-auto max-w-6xl px-4 pb-40 pt-6 md:px-6 md:pb-12 md:pt-9">
+    <div className="mx-auto max-w-6xl px-4 pb-40 pt-6 md:mx-0 md:max-w-none md:px-6 md:pb-12 md:pt-9">
       <Link href="/restaurants" className="press inline-flex items-center gap-1.5 text-sm font-medium text-cream-400 transition-colors hover:text-cream-50">
         <ArrowLeft className="size-4" /> Add more dishes
       </Link>

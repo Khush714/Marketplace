@@ -122,7 +122,7 @@ export default async function RestaurantPage(props: {
         </div>
 
         {/* info panel — floats over the cover */}
-        <div className="mx-auto max-w-5xl px-4 md:px-6">
+        <div className="mx-auto max-w-5xl px-4 md:mx-0 md:max-w-none md:px-6">
           <div className="glass-strong animate-rise-3d relative z-10 -mt-20 rounded-[26px] p-4 md:-mt-24 md:p-6">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
@@ -243,7 +243,7 @@ export default async function RestaurantPage(props: {
           <MiniCart restaurantSlug={r.slug} restaurantName={r.name} sections={sections} />
         </aside>
       </div>
-      <div className="mx-auto max-w-5xl px-4 md:px-6">
+      <div className="mx-auto max-w-5xl px-4 md:mx-0 md:max-w-none md:px-6">
         <PublicReviews slug={r.slug} />
       </div>
     </div>

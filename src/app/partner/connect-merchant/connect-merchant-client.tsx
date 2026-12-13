@@ -42,7 +42,7 @@ export default function ConnectMerchantClient({
   }
 
   if (session.status === "signed-out") {
-    return <div className="mx-auto max-w-xl">
+    return <div className="mx-auto max-w-xl md:mx-0 md:max-w-none">
       <h1 className="font-display text-2xl font-bold text-cream-50">Connect Marketplace to Merchant</h1>
       <SignInGate
         title="Sign in to approve"

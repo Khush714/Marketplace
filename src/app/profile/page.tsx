@@ -355,7 +355,7 @@ export default function ProfilePage() {
   const addresses = signedIn ? accountAddresses : profile.addresses;
 
   return (
-    <div className="mx-auto max-w-4xl px-4 pb-12 pt-6 md:px-6 md:pt-9">
+    <div className="mx-auto max-w-4xl px-4 pb-12 pt-6 md:mx-0 md:max-w-none md:px-6 md:pt-9">
       <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-ember-400">Account</p>
       <h1 className="mt-1.5 font-display text-3xl font-bold tracking-tight text-cream-50 md:text-4xl">Profile</h1>
 

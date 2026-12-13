@@ -41,7 +41,7 @@ function formatWhen(iso: string): string {
 
 export default function PartnerPage() {
   return (
-    <div className="mx-auto max-w-6xl px-4 pb-12 pt-6 md:px-6 md:pt-9">
+    <div className="mx-auto max-w-6xl px-4 pb-12 pt-6 md:mx-0 md:max-w-none md:px-6 md:pt-9">
       <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.22em] text-ember-400">
         <Handshake className="size-3.5" /> For restaurant partners
       </p>

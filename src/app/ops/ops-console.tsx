@@ -101,7 +101,7 @@ export default function OpsConsole({ open }: { open: boolean }) {
   const canAct = token.trim().length > 0 || open;
 
   return (
-    <div className="mx-auto max-w-5xl px-4 pb-16 pt-8 md:px-6 md:pt-11">
+    <div className="mx-auto max-w-5xl px-4 pb-16 pt-8 md:mx-0 md:max-w-none md:px-6 md:pt-11">
       <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.22em] text-ember-400">
         <ShieldAlert className="size-3.5" /> Marketplace operations
       </p>

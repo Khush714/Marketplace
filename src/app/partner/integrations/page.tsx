@@ -362,7 +362,7 @@ export default function PartnerIntegrationsPage() {
     "w-full rounded-xl border border-white/10 bg-black/30 px-3.5 py-2.5 text-sm text-cream-50 placeholder:text-cream-600 focus:border-mint-400/60 focus:outline-none";
 
   return (
-    <div className="mx-auto max-w-6xl px-4 pb-12 pt-6 md:px-6 md:pt-9">
+    <div className="mx-auto max-w-6xl px-4 pb-12 pt-6 md:mx-0 md:max-w-none md:px-6 md:pt-9">
       <div className="flex items-center justify-between gap-4">
         <div>
           <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.22em] text-ember-400">

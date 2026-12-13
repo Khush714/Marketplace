@@ -128,7 +128,7 @@ export default function PartnerMenuPage() {
   };
 
   return (
-    <div className="mx-auto max-w-5xl px-4 pb-12 pt-6 md:px-6 md:pt-9">
+    <div className="mx-auto max-w-5xl px-4 pb-12 pt-6 md:mx-0 md:max-w-none md:px-6 md:pt-9">
       <Link
         href="/partner"
         className="press inline-flex items-center gap-1.5 text-xs font-semibold text-cream-400 transition-colors hover:text-cream-200"
