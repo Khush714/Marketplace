@@ -83,7 +83,7 @@ export default async function HomePage(props: { searchParams: Promise<HomeSearch
 
       {/* Popular dishes — only rendered when real order data clears the sample floor */}
       {popularity.dishes.length > 0 && (
-        <section className="mx-auto mt-10 max-w-6xl px-4 md:mt-12 md:px-6">
+        <section className="mx-auto mt-10 max-w-6xl px-4 md:mx-0 md:max-w-none md:mt-12 md:px-6">
           <div data-reveal="up">
             <SectionHeader
               title={`Popular dishes near ${popularity.scopeLabel}`}
@@ -99,7 +99,7 @@ export default async function HomePage(props: { searchParams: Promise<HomeSearch
       )}
 
       {/* Featured rail */}
-      <section className="mx-auto mt-10 max-w-6xl px-4 md:mt-12 md:px-6">
+      <section className="mx-auto mt-10 max-w-6xl px-4 md:mx-0 md:max-w-none md:mt-12 md:px-6">
         <div data-reveal="up">
           <SectionHeader title="Featured tonight" sub={`Hand-picked in ${locality.name}`} href={`/restaurants?sort=rating&loc=${locality.key}`} />
         </div>
@@ -118,7 +118,7 @@ export default async function HomePage(props: { searchParams: Promise<HomeSearch
       </section>
 
       {/* Distance-sorted listings are nearby, not popularity-ranked */}
-      <section className="mx-auto mt-10 max-w-6xl px-4 md:mt-12 md:px-6">
+      <section className="mx-auto mt-10 max-w-6xl px-4 md:mx-0 md:max-w-none md:mt-12 md:px-6">
         <div data-reveal="up">
           <SectionHeader title="Restaurants near you" sub={`Within a short ride of ${locality.name}`} href={`/restaurants?sort=near&loc=${locality.key}`} />
         </div>
@@ -130,7 +130,7 @@ export default async function HomePage(props: { searchParams: Promise<HomeSearch
       </section>
 
       {/* Top rated rail */}
-      <section className="mx-auto mt-10 max-w-6xl px-4 md:mt-12 md:px-6">
+      <section className="mx-auto mt-10 max-w-6xl px-4 md:mx-0 md:max-w-none md:mt-12 md:px-6">
         <div data-reveal="up">
           <SectionHeader title="Top rated" sub={`Consistently exceptional in ${locality.name}`} href={`/restaurants?sort=rating&loc=${locality.key}`} />
         </div>
@@ -146,7 +146,7 @@ export default async function HomePage(props: { searchParams: Promise<HomeSearch
         </Rail>
       </section>
 
-      <section className="mx-auto mt-10 max-w-6xl px-4 md:mt-12 md:px-6">
+      <section className="mx-auto mt-10 max-w-6xl px-4 md:mx-0 md:max-w-none md:mt-12 md:px-6">
         <Link
           href={withLoc("/restaurants", locality.key)}
           className="press group flex items-center justify-between gap-3 rounded-2xl border border-white/8 bg-white/[0.03] px-4 py-3.5 transition-colors hover:bg-white/[0.06] md:px-5"
@@ -160,7 +160,7 @@ export default async function HomePage(props: { searchParams: Promise<HomeSearch
       </section>
 
       {/* Editorial promos sit below discovery so they never push restaurants off the first screen */}
-      <section className="mx-auto mt-10 max-w-6xl px-4 md:mt-12 md:px-6">
+      <section className="mx-auto mt-10 max-w-6xl px-4 md:mx-0 md:max-w-none md:mt-12 md:px-6">
         <Link
           href="/restaurants/ember-and-oak"
           className="group relative block overflow-hidden rounded-[28px] shadow-float press"
@@ -203,7 +203,7 @@ export default async function HomePage(props: { searchParams: Promise<HomeSearch
         </Link>
       </section>
 
-      <section className="mx-auto mt-10 max-w-6xl px-4 md:mt-12 md:px-6">
+      <section className="mx-auto mt-10 max-w-6xl px-4 md:mx-0 md:max-w-none md:mt-12 md:px-6">
         <Link
           href="/restaurants/the-velvet-crumb"
           className="group relative block overflow-hidden rounded-[28px] shadow-float press"

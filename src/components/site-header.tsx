@@ -82,7 +82,7 @@ export function SiteHeader() {
           : "border-b border-transparent bg-transparent",
       )}
     >
-      <div className="mx-auto flex max-w-6xl items-center gap-3 px-4 pt-2.5 md:h-16 md:gap-3 md:pt-0 lg:px-6">
+      <div className="mx-auto flex max-w-6xl items-center gap-3 px-4 pt-2.5 md:mx-0 md:max-w-none md:h-16 md:gap-3 md:pt-0 lg:px-6">
         {/* Mobile row-1: location + profile */}
         <div className="flex flex-1 items-center justify-between md:hidden">
           <button type="button" onClick={() => openAddressPicker()} className="flex items-center gap-1.5 press" aria-label="Change delivery address">

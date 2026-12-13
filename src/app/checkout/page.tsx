@@ -558,7 +558,7 @@ export default function CheckoutPage() {
   }, [selectedReferralReward, promoCode, selectPromo]);
   if (!cart.hydrated || !profile.hydrated) {
     return (
-      <div className="mx-auto max-w-5xl px-4 pb-10 pt-8 md:px-6">
+      <div className="mx-auto max-w-5xl px-4 pb-10 pt-8 md:mx-0 md:max-w-none md:px-6">
         <div className="skeleton h-8 w-52" />
         <div className="mt-8 space-y-4">
           {[0, 1, 2].map((i) => (
@@ -576,7 +576,7 @@ export default function CheckoutPage() {
   // webhook arrived, and the order stayed held at PAYMENT_PENDING forever.
   if (cart.items.length === 0 && !placed && !payTarget) {
     return (
-      <div className="mx-auto max-w-3xl px-4 pb-10 pt-14 text-center md:px-6">
+      <div className="mx-auto max-w-3xl px-4 pb-10 pt-14 text-center md:mx-0 md:max-w-none md:px-6">
         <span className="mx-auto grid size-14 place-items-center rounded-2xl bg-white/6 text-cream-400">
           <TriangleAlert className="size-6" />
         </span>
