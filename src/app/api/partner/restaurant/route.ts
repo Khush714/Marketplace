@@ -84,6 +84,12 @@ export async function PATCH(req: NextRequest) {
       imageUrl?: unknown;
       heroUrl?: unknown;
       pureVeg?: unknown;
+      gstRegistered?: unknown;
+      gstin?: unknown;
+      gstStateCode?: unknown;
+      gstRateBps?: unknown;
+      gstInclusive?: unknown;
+      hsnSacCode?: unknown;
     };
   };
   {
@@ -102,6 +108,12 @@ export async function PATCH(req: NextRequest) {
       imageUrl: p.imageUrl == null ? undefined : String(p.imageUrl),
       heroUrl: p.heroUrl == null ? undefined : String(p.heroUrl),
       pureVeg: Boolean(p.pureVeg),
+      gstRegistered: p.gstRegistered as boolean | undefined,
+      gstin: p.gstin as string | undefined,
+      gstStateCode: p.gstStateCode as string | undefined,
+      gstRateBps: p.gstRateBps as number | undefined,
+      gstInclusive: p.gstInclusive as boolean | undefined,
+      hsnSacCode: p.hsnSacCode as string | undefined,
     });
     // "Restaurant not found" means the session outlived its listing, which is a 404
     // for the same reason an unauthenticated caller must not be able to probe.

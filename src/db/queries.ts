@@ -1525,6 +1525,13 @@ export interface RestaurantProfileInput {
   imageUrl?: string;
   heroUrl?: string;
   pureVeg?: boolean;
+  /** GST configuration — only editable when restaurant is GST-registered */
+  gstRegistered?: boolean;
+  gstin?: string;
+  gstStateCode?: string;
+  gstRateBps?: number;
+  gstInclusive?: boolean;
+  hsnSacCode?: string;
 }
 
 /**
@@ -1571,9 +1578,66 @@ export async function updateRestaurantProfileById(
   const heroUrl = sanitizeImageUrl(input.heroUrl, sanitizeImageUrl(r.heroUrl, DEFAULT_RESTAURANT_HERO));
   const pureVeg = Boolean(input.pureVeg);
 
+  // GST configuration — only applied when gstRegistered is true
+  const gstRegistered = Boolean(input.gstRegistered);
+  let gstin: string | null = null;
+  let gstStateCode: string | null = null;
+  let gstRateBps: number = 500;
+  let gstInclusive: boolean = false;
+  let hsnSacCode: string = "996331";
+
+  if (gstRegistered) {
+    // GSTIN validation: 15 chars, format: 2 letters + 10 digits + 1 letter + 1 digit + 1 letter
+    const rawGstin = String(input.gstin ?? "").trim().toUpperCase();
+    if (!rawGstin) {
+      return { ok: false, error: "GSTIN is required when GST registration is enabled" };
+    }
+    if (!/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/.test(rawGstin)) {
+      return { ok: false, error: "Invalid GSTIN format" };
+    }
+    gstin = rawGstin;
+
+    // State code derived from GSTIN (first 2 digits)
+    const derivedStateCode = rawGstin.slice(0, 2);
+    if (!/^[0-9]{2}$/.test(derivedStateCode)) {
+      return { ok: false, error: "Invalid state code in GSTIN" };
+    }
+    gstStateCode = derivedStateCode;
+
+    // Rate must be one of the standard GST rates
+    const allowedRates = [0, 500, 1200, 1800, 2800]; // 0%, 5%, 12%, 18%, 28%
+    const requestedRate = Number(input.gstRateBps ?? 500);
+    if (!allowedRates.includes(requestedRate)) {
+      return { ok: false, error: "GST rate must be one of: 0%, 5%, 12%, 18%, 28%" };
+    }
+    gstRateBps = requestedRate;
+
+    gstInclusive = Boolean(input.gstInclusive);
+
+    const rawHsn = String(input.hsnSacCode ?? "996331").trim();
+    if (!/^[0-9]{4,8}$/.test(rawHsn)) {
+      return { ok: false, error: "HSN/SAC code must be 4-8 digits" };
+    }
+    hsnSacCode = rawHsn;
+  }
+
   const [updated] = await db
     .update(restaurants)
-    .set({ name, tagline, cuisines: normalized.cuisines, locality, imageUrl, heroUrl, pureVeg })
+    .set({
+      name,
+      tagline,
+      cuisines: normalized.cuisines,
+      locality,
+      imageUrl,
+      heroUrl,
+      pureVeg,
+      gstRegistered,
+      gstin,
+      gstStateCode,
+      gstRateBps,
+      gstInclusive,
+      hsnSacCode,
+    })
     .where(eq(restaurants.id, r.id))
     .returning();
   return { ok: true, restaurant: toRestaurantManageDto(updated) };

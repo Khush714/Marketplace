@@ -13,6 +13,7 @@ import {
   Plus,
   Power,
   RefreshCw,
+  Shield,
   Store,
   Trash2,
   TriangleAlert,
@@ -70,6 +71,12 @@ export default function PartnerPage() {
           className="press inline-flex items-center gap-1.5 rounded-xl bg-white/8 px-4 py-2.5 text-xs font-semibold text-cream-200 transition-colors hover:bg-white/12"
         >
           <Store className="size-3.5" /> Merchant App
+        </Link>
+        <Link
+          href="/partner/settings/gst"
+          className="press inline-flex items-center gap-1.5 rounded-xl bg-white/8 px-4 py-2.5 text-xs font-semibold text-cream-200 transition-colors hover:bg-white/12"
+        >
+          <Shield className="size-3.5" /> GST settings
         </Link>
         {/*
           There is deliberately no link to /ops from this page.
