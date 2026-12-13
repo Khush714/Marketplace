@@ -952,7 +952,7 @@ export default function CheckoutPage() {
   }
 
   return (
-    <div className="mx-auto max-w-5xl px-4 pb-40 pt-6 md:px-6 md:pb-12 md:pt-9">
+    <div className="mx-auto max-w-5xl px-4 pb-40 pt-6 md:mx-0 md:max-w-none md:px-6 md:pb-12 md:pt-9">
       <Link href="/cart" className="press inline-flex items-center gap-1.5 text-sm font-medium text-cream-400 transition-colors hover:text-cream-50">
         <ArrowLeft className="size-4" /> Back to cart
       </Link>
