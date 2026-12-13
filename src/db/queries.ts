@@ -1440,6 +1440,13 @@ function toRestaurantManageDto(r: typeof restaurants.$inferSelect): RestaurantMa
     closureReason: r.closureReason,
     closureUntil: r.closureUntil ? r.closureUntil.toISOString() : null,
     scheduledLeaves: r.scheduledLeaves ?? [],
+    // GST fields for Merchant App
+    gstRegistered: r.gstRegistered ?? false,
+    gstin: r.gstin ?? null,
+    gstStateCode: r.gstStateCode ?? null,
+    gstRateBps: r.gstRateBps ?? 500,
+    gstInclusive: r.gstInclusive ?? false,
+    hsnSacCode: r.hsnSacCode ?? "996331",
   };
 }
 

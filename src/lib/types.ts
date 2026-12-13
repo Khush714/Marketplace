@@ -42,6 +42,13 @@ export interface RestaurantManageDto extends RestaurantDto {
   closureReason: string;
   closureUntil: string | null;
   scheduledLeaves: { date: string; reason: string }[];
+  // GST fields
+  gstRegistered: boolean;
+  gstin: string | null;
+  gstStateCode: string | null;
+  gstRateBps: number;
+  gstInclusive: boolean;
+  hsnSacCode: string;
 }
 
 export interface ModifierOptionDto {
