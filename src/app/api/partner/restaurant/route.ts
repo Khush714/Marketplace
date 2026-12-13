@@ -13,6 +13,7 @@ import {
   getRestaurantManageById,
   setRestaurantActiveById,
   updateRestaurantProfileById,
+  updateRestaurantGstById,
 } from "@/db/queries";
 
 export const dynamic = "force-dynamic";
@@ -100,21 +101,44 @@ export async function PATCH(req: NextRequest) {
 
   if (body.profile && typeof body.profile === "object") {
     const p = body.profile;
-    const result = await updateRestaurantProfileById(auth.session.restaurantId, {
-      name: String(p.name ?? ""),
-      tagline: String(p.tagline ?? ""),
-      cuisines: p.cuisines as string[],
-      locality: String(p.locality ?? ""),
-      imageUrl: p.imageUrl == null ? undefined : String(p.imageUrl),
-      heroUrl: p.heroUrl == null ? undefined : String(p.heroUrl),
-      pureVeg: Boolean(p.pureVeg),
-      gstRegistered: p.gstRegistered as boolean | undefined,
-      gstin: p.gstin as string | undefined,
-      gstStateCode: p.gstStateCode as string | undefined,
-      gstRateBps: p.gstRateBps as number | undefined,
-      gstInclusive: p.gstInclusive as boolean | undefined,
-      hsnSacCode: p.hsnSacCode as string | undefined,
-    });
+
+    // Detect if this is a GST-only update (no profile fields like name, cuisines, locality)
+    const hasProfileFields = p.name !== undefined || p.cuisines !== undefined || p.locality !== undefined ||
+      p.tagline !== undefined || p.imageUrl !== undefined || p.heroUrl !== undefined || p.pureVeg !== undefined;
+
+    const hasGstFields = p.gstRegistered !== undefined || p.gstin !== undefined || p.gstStateCode !== undefined ||
+      p.gstRateBps !== undefined || p.gstInclusive !== undefined || p.hsnSacCode !== undefined;
+
+    let result;
+
+    if (hasGstFields && !hasProfileFields) {
+      // GST-only update — use dedicated function that doesn't require profile fields
+      result = await updateRestaurantGstById(auth.session.restaurantId, {
+        gstRegistered: p.gstRegistered as boolean | undefined,
+        gstin: p.gstin as string | undefined,
+        gstRateBps: p.gstRateBps as number | undefined,
+        gstInclusive: p.gstInclusive as boolean | undefined,
+        hsnSacCode: p.hsnSacCode as string | undefined,
+      });
+    } else {
+      // Full profile update (may include GST fields)
+      result = await updateRestaurantProfileById(auth.session.restaurantId, {
+        name: String(p.name ?? ""),
+        tagline: String(p.tagline ?? ""),
+        cuisines: p.cuisines as string[],
+        locality: String(p.locality ?? ""),
+        imageUrl: p.imageUrl == null ? undefined : String(p.imageUrl),
+        heroUrl: p.heroUrl == null ? undefined : String(p.heroUrl),
+        pureVeg: Boolean(p.pureVeg),
+        gstRegistered: p.gstRegistered as boolean | undefined,
+        gstin: p.gstin as string | undefined,
+        gstStateCode: p.gstStateCode as string | undefined,
+        gstRateBps: p.gstRateBps as number | undefined,
+        gstInclusive: p.gstInclusive as boolean | undefined,
+        hsnSacCode: p.hsnSacCode as string | undefined,
+      });
+    }
+
     // "Restaurant not found" means the session outlived its listing, which is a 404
     // for the same reason an unauthenticated caller must not be able to probe.
     if (!result.ok) {

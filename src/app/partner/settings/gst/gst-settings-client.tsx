@@ -153,7 +153,15 @@ export default function GstSettingsClient() {
                 id="gstin"
                 type="text"
                 value={config.gstin}
-                onChange={(e) => setConfig((c) => ({ ...c, gstin: e.target.value.toUpperCase() }))}
+                onChange={(e) => {
+                  const value = e.target.value.toUpperCase();
+                  setConfig((c) => ({
+                    ...c,
+                    gstin: value,
+                    // Auto-derive state code from first 2 digits of GSTIN
+                    gstStateCode: value.length >= 2 ? value.slice(0, 2) : "",
+                  }));
+                }}
                 onBlur={() => setTouched((t) => ({ ...t, gstin: true }))}
                 placeholder="24AAAAA0000A1Z5"
                 maxLength={15}
