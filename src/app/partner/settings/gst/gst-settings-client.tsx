@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
-import { Loader2, Save, Shield, AlertCircle, CheckCircle2, HelpCircle } from "lucide-react";
-import { partnerFetch } from "@/lib/partner-session";
+import { useState, useEffect } from "react";
+import { Loader2, Save, Shield, AlertCircle, CheckCircle2, HelpCircle, KeyRound, Store, RefreshCw } from "lucide-react";
+import { partnerFetch, establishPartnerSession, usePartnerSession, refreshPartnerSession } from "@/lib/partner-session";
 import { useToast } from "@/lib/toast";
 import { cn } from "@/lib/domain";
 
@@ -68,6 +68,7 @@ type GstConfig = {
 
 export default function GstSettingsClient() {
   const { toast } = useToast();
+  const session = usePartnerSession();
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [config, setConfig] = useState<GstConfig>({
@@ -80,9 +81,17 @@ export default function GstSettingsClient() {
   });
   const [errors, setErrors] = useState<Partial<Record<keyof GstConfig, string>>>({});
   const [touched, setTouched] = useState<Partial<Record<keyof GstConfig, boolean>>>({});
+  const [signInBusy, setSignInBusy] = useState(false);
+  const [ownerKey, setOwnerKey] = useState("");
 
-  // Load current config on mount
-  const loadConfig = async () => {
+  // Load current config when session becomes signed-in
+  useEffect(() => {
+    if (session.status === "signed-in") {
+      loadConfig();
+    }
+  }, [session.status]);
+
+  async function loadConfig() {
     const res = await partnerFetch<{ ok: boolean; restaurant?: { gstRegistered: boolean; gstin: string | null; gstStateCode: string | null; gstRateBps: number; gstInclusive: boolean; hsnSacCode: string } }>("/api/partner/restaurant");
     if (res.ok && res.restaurant) {
       const r = res.restaurant;
@@ -95,25 +104,102 @@ export default function GstSettingsClient() {
         hsnSacCode: r.hsnSacCode ?? "996331",
       });
     }
-  };
+  }
 
-  // We can't call loadConfig at top level in client component, so we'll use a simple approach
-  // The config will be loaded when the component mounts via useEffect in the actual implementation
-  // For now, we'll rely on the server to pass initial data or we fetch on mount
-  // But since this is a client component inside RequirePartnerSession, we need to fetch
+  async function handleSignIn(e: React.FormEvent) {
+    e.preventDefault();
+    const key = ownerKey.trim();
+    if (!key) return;
+    setSignInBusy(true);
+    const d = await establishPartnerSession(key);
+    setSignInBusy(false);
+    if (!d.ok) {
+      toast(d.error, { kind: "error" });
+      return;
+    }
+    setOwnerKey("");
+    toast("Signed in", { sub: d.restaurant.name });
+    // Session state will update automatically via establishPartnerSession
+  }
 
+  if (session.status === "loading") {
+    return (
+      <section className="mx-auto mt-8 max-w-2xl">
+        <p className="mt-6 flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] px-4 py-6 text-xs text-cream-500">
+          <RefreshCw className="size-3.5 animate-spin" /> Checking your session…
+        </p>
+      </section>
+    );
+  }
+
+  if (session.status === "signed-out") {
+    return (
+      <section className="mx-auto mt-8 max-w-2xl">
+        <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.18em] text-mint-300">
+          <Shield className="size-4" /> Tax &amp; GST Settings
+        </p>
+        <h1 className="mt-3 font-display text-2xl font-bold text-cream-50">GST Configuration</h1>
+        <p className="mt-2 text-sm leading-relaxed text-cream-400">
+          Sign in with your owner key to manage GST settings for your restaurant.
+        </p>
+
+        <form onSubmit={handleSignIn} className="mt-6 glass rounded-3xl p-5 md:p-6">
+          <h2 className="flex items-center gap-2 font-display text-lg font-bold text-cream-50">
+            <KeyRound className="size-4.5 text-ember-400" /> Sign in with Owner Key
+          </h2>
+          <p className="mt-1 text-[13px] leading-relaxed text-cream-500">
+            Enter the owner key you received when connecting your restaurant to the marketplace.
+          </p>
+          <div className="mt-4 flex flex-col gap-3 sm:flex-row">
+            <input
+              value={ownerKey}
+              onChange={(e) => setOwnerKey(e.target.value)}
+              placeholder="Paste your owner key"
+              className={cn(
+                "w-full rounded-xl border border-white/10 bg-black/30 px-3.5 py-2.5 text-sm text-cream-50 placeholder:text-cream-600 focus:border-ember-400/60 focus:outline-none",
+                "flex-1 font-mono font-bold"
+              )}
+            />
+            <button
+              type="submit"
+              disabled={signInBusy || !ownerKey.trim()}
+              className="press flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-b from-ember-400 to-chili-600 px-4 py-2.5 text-sm font-bold text-white shadow-glow transition-opacity disabled:opacity-60"
+            >
+              {signInBusy ? <RefreshCw className="size-4 animate-spin" /> : <Store className="size-4" />}
+              {signInBusy ? "Signing in…" : "Sign in"}
+            </button>
+          </div>
+          <p className="mt-2.5 text-[11px] leading-relaxed text-cream-600">
+            The owner key you received when connecting. This does not expose the key again — it
+            exchanges it for a session once, and everything after that uses the session.
+          </p>
+        </form>
+      </section>
+    );
+  }
+
+  // Signed in - show GST settings form
   return (
     <section className="mx-auto mt-8 max-w-2xl">
-      <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.18em] text-mint-300">
-        <Shield className="size-4" /> Tax &amp; GST Settings
-      </p>
-      <h1 className="mt-3 font-display text-2xl font-bold text-cream-50">GST Configuration</h1>
-      <p className="mt-2 text-sm leading-relaxed text-cream-400">
+      <div className="flex items-center justify-between gap-3 mb-6">
+        <div>
+          <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.18em] text-mint-300">
+            <Shield className="size-4" /> Tax &amp; GST Settings
+          </p>
+          <h1 className="mt-1 font-display text-2xl font-bold text-cream-50">GST Configuration</h1>
+        </div>
+        <span className="flex items-center gap-1.5 rounded-xl bg-mint-500/10 px-3 py-1.5 text-xs font-bold text-mint-300">
+          <span className="size-1.5 rounded-full bg-mint-400" />
+          Signed in as {session.restaurant.name}
+        </span>
+      </div>
+
+      <p className="mt-2 text-sm leading-relaxed text-cream-400 mb-6">
         Configure your restaurant's GST registration. This determines how tax is calculated on orders
         and what appears on customer invoices. Changes apply to new orders only — past invoices remain unchanged.
       </p>
 
-      <form onSubmit={handleSubmit} className="mt-6 space-y-6" noValidate>
+      <form onSubmit={handleSubmit} className="space-y-6" noValidate>
         {/* GST Registration Toggle */}
         <fieldset className="rounded-2xl border border-white/10 bg-black/20 p-5">
           <legend className="flex items-center gap-2 text-sm font-semibold text-cream-100">
