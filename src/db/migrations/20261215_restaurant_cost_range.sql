@@ -7,7 +7,7 @@ ALTER TABLE restaurants
   ADD COLUMN cost_per_person_high_cents integer;
 
 -- Backfill from menu prices: low/high are ±15% around the average item price,
--- each rounded to the nearest 10 for a clean band.
+-- each rounded to the nearest 50 for a clean band (e.g. ₹300–400, not ₹337–489).
 UPDATE restaurants r
 SET
   cost_per_person_low_cents = sub.low_cents,
@@ -15,8 +15,8 @@ SET
 FROM (
   SELECT
     restaurant_id,
-    (floor((avg(price_cents) * 0.85)::numeric / 10) * 10)::int AS low_cents,
-    (ceil((avg(price_cents) * 1.15)::numeric / 10) * 10)::int AS high_cents
+    (round(((avg(price_cents) * 0.85)::numeric) / 50) * 50)::int AS low_cents,
+    (round(((avg(price_cents) * 1.15)::numeric) / 50) * 50)::int AS high_cents
   FROM menu_items
   WHERE available = true
     AND archived = false
