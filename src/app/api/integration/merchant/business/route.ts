@@ -1,4 +1,4 @@
-import { NextRequest } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { restaurants } from "@/db/schema";
@@ -6,79 +6,93 @@ import { getRestaurantManageById, setRestaurantActiveById, updateRestaurantGstBy
 import { guardBudget, readJsonBody } from "@/lib/abuse";
 import { authenticateMerchantApp, unauthenticatedMerchantApp } from "@/lib/merchant-app-auth";
 import { cleanClosureReason, parseClosureUntil, parseScheduledLeaves } from "@/lib/restaurant-closure";
+import { handleMerchantOptions, withMerchantCors } from "@/lib/merchant-cors";
 
 export const dynamic = "force-dynamic";
 
+export async function OPTIONS(req: NextRequest) {
+  const preflight = handleMerchantOptions(req.headers.get("origin"));
+  if (preflight) return preflight;
+  return new NextResponse(null, { status: 403 });
+}
+
+function cors(res: Response, origin: string | null): NextResponse {
+  const nextRes = res instanceof NextResponse ? res : NextResponse.json(null, { status: res.status, headers: res.headers });
+  return withMerchantCors(nextRes, origin);
+}
+
 export async function GET(req: NextRequest) {
+  const origin = req.headers.get("origin");
   const blocked = guardBudget(req, "merchantServiceRead");
-  if (blocked) return blocked;
+  if (blocked) return cors(blocked, origin);
   const auth = await authenticateMerchantApp(req);
-  if (!auth) return unauthenticatedMerchantApp();
+  if (!auth) return cors(unauthenticatedMerchantApp(), origin);
   const restaurant = await getRestaurantManageById(auth.restaurantId);
-  if (!restaurant) return Response.json({ ok: false, error: "Marketplace listing not found" }, { status: 404 });
-  return Response.json({ ok: true, restaurant }, { headers: { "Cache-Control": "no-store" } });
+  if (!restaurant) return cors(Response.json({ ok: false, error: "Marketplace listing not found" }, { status: 404 }), origin);
+  return cors(Response.json({ ok: true, restaurant }, { headers: { "Cache-Control": "no-store" } }), origin);
 }
 
 export async function PATCH(req: NextRequest) {
+  const origin = req.headers.get("origin");
   const blocked = await guardWriteSafe(req);
-  if (blocked) return blocked;
+  if (blocked) return cors(blocked, origin);
   const auth = await authenticateMerchantApp(req);
-  if (!auth) return unauthenticatedMerchantApp();
+  if (!auth) return cors(unauthenticatedMerchantApp(), origin);
   const parsed = await readJsonBody(req);
-  if (!parsed.ok) return parsed.response;
+  if (!parsed.ok) return cors(parsed.response, origin);
   if (!parsed.body || typeof parsed.body !== "object" || Array.isArray(parsed.body)) {
-    return Response.json({ ok: false, error: "Invalid request" }, { status: 400 });
+    return cors(Response.json({ ok: false, error: "Invalid request" }, { status: 400 }), origin);
   }
   const body = parsed.body as Record<string, unknown>;
   if (typeof body.isActive === "boolean") {
     if (body.isActive) {
       const result = await setRestaurantActiveById(auth.restaurantId, true);
-      if (!result.ok) return Response.json({ ok: false, error: result.error }, { status: 404 });
+      if (!result.ok) return cors(Response.json({ ok: false, error: result.error }, { status: 404 }), origin);
     } else {
       const result = await setRestaurantActiveById(auth.restaurantId, false);
-      if (!result.ok) return Response.json({ ok: false, error: result.error }, { status: 404 });
+      if (!result.ok) return cors(Response.json({ ok: false, error: result.error }, { status: 404 }), origin);
     }
   }
   const changes: Record<string, unknown> = {};
   if (body.name !== undefined) {
     const name = typeof body.name === "string" ? body.name.trim() : "";
-    if (!name || name.length > 120) return Response.json({ ok: false, error: "Business name must be 1–120 characters." }, { status: 400 });
+    if (!name || name.length > 120) return cors(Response.json({ ok: false, error: "Business name must be 1–120 characters." }, { status: 400 }), origin);
     changes.name = name;
   }
   if (body.merchantHoursEnabled !== undefined) {
-    if (typeof body.merchantHoursEnabled !== "boolean") return Response.json({ ok: false, error: "Invalid hours setting." }, { status: 400 });
+    if (typeof body.merchantHoursEnabled !== "boolean") return cors(Response.json({ ok: false, error: "Invalid hours setting." }, { status: 400 }), origin);
     changes.merchantHoursEnabled = body.merchantHoursEnabled;
   }
   for (const field of ["merchantPickupEnabled", "merchantDeliveryEnabled"] as const) {
     if (body[field] !== undefined) {
-      if (typeof body[field] !== "boolean") return Response.json({ ok: false, error: "Invalid fulfilment setting." }, { status: 400 });
+      if (typeof body[field] !== "boolean") return cors(Response.json({ ok: false, error: "Invalid fulfilment setting." }, { status: 400 }), origin);
       changes[field] = body[field];
     }
   }
   for (const field of ["merchantOpensAt", "merchantClosesAt"] as const) {
     if (body[field] !== undefined) {
       if (typeof body[field] !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(body[field] as string)) {
-        return Response.json({ ok: false, error: "Enter a valid opening and closing time." }, { status: 400 });
+        return cors(Response.json({ ok: false, error: "Enter a valid opening and closing time." }, { status: 400 }), origin);
       }
       changes[field] = body[field];
     }
   }
   if (body.closureReason !== undefined) {
     try { changes.closureReason = cleanClosureReason(body.closureReason); }
-    catch (error) { return closureError(error); }
+    catch (error) { return cors(closureError(error), origin); }
   }
   if (body.closureUntil !== undefined) {
     try {
       const until = parseClosureUntil(body.closureUntil);
       changes.closureUntil = until ? new Date(until) : null;
-    } catch (error) { return closureError(error); }
+    } catch (error) { return cors(closureError(error), origin); }
   }
   if (body.scheduledLeaves !== undefined) {
     try { changes.scheduledLeaves = parseScheduledLeaves(body.scheduledLeaves); }
-    catch (error) { return closureError(error); }
+    catch (error) { return cors(closureError(error), origin); }
   }
   if (body.merchantPickupEnabled === false && body.merchantDeliveryEnabled === false) {
-    return Response.json({ ok: false, error: "At least one fulfilment option must remain enabled." }, { status: 400 });
+    return cors(Response.json({ ok: false, error: "At least one fulfilment option must remain enabled." }, { status: 400 }), origin);
   }
   if (Object.keys(changes).length) {
     await db.update(restaurants).set(changes).where(eq(restaurants.id, auth.restaurantId));
@@ -94,13 +108,13 @@ export async function PATCH(req: NextRequest) {
       hsnSacCode: body.hsnSacCode as string | undefined,
     });
     if (!gstResult.ok) {
-      return Response.json({ ok: false, error: gstResult.error }, { status: 400 });
+      return cors(Response.json({ ok: false, error: gstResult.error }, { status: 400 }), origin);
     }
   }
 
   const restaurant = await getRestaurantManageById(auth.restaurantId);
-  if (!restaurant) return Response.json({ ok: false, error: "Marketplace listing not found" }, { status: 404 });
-  return Response.json({ ok: true, restaurant }, { headers: { "Cache-Control": "no-store" } });
+  if (!restaurant) return cors(Response.json({ ok: false, error: "Marketplace listing not found" }, { status: 404 }), origin);
+  return cors(Response.json({ ok: true, restaurant }, { headers: { "Cache-Control": "no-store" } }), origin);
 }
 
 function closureError(error: unknown): Response {
