@@ -1855,7 +1855,7 @@ function PlaceOrderButton({
       disabled={disabled || state === "loading" || state === "success" || busy}
       onClick={onClick}
       className={cn(
-        "flex w-full items-center justify-center gap-2 rounded-2xl py-4 text-[15px] font-bold transition-all duration-200 press",
+        "flex w-full items-center justify-center gap-2 rounded-2xl px-4 py-4 text-[15px] font-bold transition-all duration-200 press",
         state === "success"
           ? "bg-mint-500 text-emerald-950"
           : state === "error"
@@ -1880,7 +1880,7 @@ function PlaceOrderButton({
           <LoaderCircle className="size-4.5 animate-spin-slow" /> Computing total…
         </>
       ) : (
-        <span className="flex w-full items-center justify-between gap-3">
+        <span className="flex items-center gap-3">
           <span className="text-left leading-tight">
             <span className="block text-[15px] font-bold">
               {label} {formatINR(totalCents)}
