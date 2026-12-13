@@ -203,7 +203,7 @@ export function RestaurantCard({
                 {r.name}
               </h3>
               <span className={cn("shrink-0 pt-0.5 font-semibold text-cream-500", compact ? "text-[11px] sm:text-xs" : "text-xs")}>
-                {costForOneText(r.averageCostForOneCents, r.priceLevel)}
+                {costForOneText(r.costPerPersonLowCents, r.costPerPersonHighCents, r.priceLevel)}
               </span>
             </div>
             <p className={cn("truncate text-cream-500", compact ? "mt-0.5 text-[11px] sm:text-[13px]" : "mt-0.5 text-[13px]")}>

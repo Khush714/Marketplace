@@ -12,8 +12,9 @@ export interface RestaurantDto {
   rating: number;
   ratingsCount: number;
   priceLevel: number;
-  /** Average cost for one person in paise; null when not measured. */
-  averageCostForOneCents: number | null;
+  /** Average cost for one person in paise; low/high form a range band. Null when not measured. */
+  costPerPersonLowCents: number | null;
+  costPerPersonHighCents: number | null;
   deliveryMinutes: number;
   /** Null when the platform has not measured this — render "Nearby", never a guess. */
   distanceKm: number | null;

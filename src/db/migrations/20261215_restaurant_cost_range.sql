@@ -1,0 +1,28 @@
+-- Replace average_cost_for_one_cents with a cost-per-person range band
+-- low/high are computed from available menu item prices so customers see a
+-- band (e.g. ₹200–400 per person) instead of a single odd-looking number.
+ALTER TABLE restaurants
+  ADD COLUMN cost_per_person_low_cents integer,
+  ADD COLUMN cost_per_person_high_cents integer;
+
+-- Backfill from menu prices: low = cheapest available dish, high = priciest,
+-- each rounded to the nearest 10 for a clean band.
+UPDATE restaurants r
+SET
+  cost_per_person_low_cents = sub.low_cents,
+  cost_per_person_high_cents = sub.high_cents
+FROM (
+  SELECT
+    restaurant_id,
+    (floor(min(price_cents)::numeric / 10) * 10)::int AS low_cents,
+    (ceil(max(price_cents)::numeric / 10) * 10)::int AS high_cents
+  FROM menu_items
+  WHERE available = true
+    AND archived = false
+  GROUP BY restaurant_id
+) sub
+WHERE r.id = sub.restaurant_id;
+
+-- Drop the old single-value column; the range replaces it.
+ALTER TABLE restaurants
+  DROP COLUMN average_cost_for_one_cents;

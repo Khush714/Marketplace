@@ -65,10 +65,11 @@ export const restaurants = pgTable("restaurants", {
   priceLevel: integer("price_level").notNull().default(2),
   /**
    * Average cost for one person (paise), measured from real order snapshots.
-   * Null means the platform has not measured it — render the price symbol only,
-   * never a guess.
+   * `low` / `high` form a range so customers see a band (e.g. ₹200–400) rather
+   * than a single odd-looking number (e.g. ₹219). Null when not measured.
    */
-  averageCostForOneCents: integer("average_cost_for_one_cents"),
+  costPerPersonLowCents: integer("cost_per_person_low_cents"),
+  costPerPersonHighCents: integer("cost_per_person_high_cents"),
   deliveryMinutes: integer("delivery_minutes").notNull().default(30),
   /**
    * Distance from the customer's locality, when the platform actually knows it.

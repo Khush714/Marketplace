@@ -37,7 +37,7 @@ test("the compact row renders only source-backed facts", () => {
   assert.match(card, /size-\[104px\]/);
   assert.match(card, /r\.openNow \? "Open" : "Closed"/);
   assert.match(card, /r\.deliveryAvailable \? "Delivery" : "No delivery"/);
-  assert.match(card, /costForOneText\(r\.averageCostForOneCents, r\.priceLevel\)/);
+  assert.match(card, /costForOneText\(r\.costPerPersonLowCents, r\.costPerPersonHighCents, r\.priceLevel\)/);
   assert.match(card, /r\.deliveryMinutes/);
   assert.doesNotMatch(card, /minOrder|minimum order|Min order/i);
   assert.doesNotMatch(card, /Date\.now\(|new Date\(/);

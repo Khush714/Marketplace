@@ -158,7 +158,7 @@ export default async function RestaurantPage(props: {
               </span>
               <span className="flex items-center gap-1.5">
                 <Star className="size-4 text-gold-400" />
-                {costForOneText(r.averageCostForOneCents, r.priceLevel)}
+                {costForOneText(r.costPerPersonLowCents, r.costPerPersonHighCents, r.priceLevel)}
               </span>
             </div>
 
