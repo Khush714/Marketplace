@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { restaurants } from "@/db/schema";
-import { getRestaurantManageById, setRestaurantActiveById } from "@/db/queries";
+import { getRestaurantManageById, setRestaurantActiveById, updateRestaurantGstById } from "@/db/queries";
 import { guardBudget, readJsonBody } from "@/lib/abuse";
 import { authenticateMerchantApp, unauthenticatedMerchantApp } from "@/lib/merchant-app-auth";
 import { cleanClosureReason, parseClosureUntil, parseScheduledLeaves } from "@/lib/restaurant-closure";
@@ -83,6 +83,21 @@ export async function PATCH(req: NextRequest) {
   if (Object.keys(changes).length) {
     await db.update(restaurants).set(changes).where(eq(restaurants.id, auth.restaurantId));
   }
+
+  // GST configuration — only applied when gstRegistered is true
+  if (body.gstRegistered !== undefined || body.gstin !== undefined || body.gstRateBps !== undefined || body.gstInclusive !== undefined || body.hsnSacCode !== undefined) {
+    const gstResult = await updateRestaurantGstById(auth.restaurantId, {
+      gstRegistered: body.gstRegistered as boolean | undefined,
+      gstin: body.gstin as string | undefined,
+      gstRateBps: body.gstRateBps as number | undefined,
+      gstInclusive: body.gstInclusive as boolean | undefined,
+      hsnSacCode: body.hsnSacCode as string | undefined,
+    });
+    if (!gstResult.ok) {
+      return Response.json({ ok: false, error: gstResult.error }, { status: 400 });
+    }
+  }
+
   const restaurant = await getRestaurantManageById(auth.restaurantId);
   if (!restaurant) return Response.json({ ok: false, error: "Marketplace listing not found" }, { status: 404 });
   return Response.json({ ok: true, restaurant }, { headers: { "Cache-Control": "no-store" } });

@@ -1644,6 +1644,84 @@ export async function updateRestaurantProfileById(
 }
 
 /**
+ * Update only GST configuration for a restaurant (Merchant App path).
+ * Does not require profile fields — only validates and applies GST settings.
+ */
+export async function updateRestaurantGstById(
+  restaurantId: number,
+  input: {
+    gstRegistered?: boolean;
+    gstin?: string;
+    gstRateBps?: number;
+    gstInclusive?: boolean;
+    hsnSacCode?: string;
+  },
+): Promise<{ ok: true; restaurant: RestaurantManageDto } | { ok: false; error: string }> {
+  const [r] = await db.select().from(restaurants).where(eq(restaurants.id, restaurantId)).limit(1);
+  if (!r) return { ok: false, error: "Restaurant not found" };
+
+  const gstRegistered = Boolean(input.gstRegistered);
+  let gstin: string | null = null;
+  let gstStateCode: string | null = null;
+  let gstRateBps: number = 500;
+  let gstInclusive: boolean = false;
+  let hsnSacCode: string = "996331";
+
+  if (gstRegistered) {
+    const rawGstin = String(input.gstin ?? "").trim().toUpperCase();
+    if (!rawGstin) {
+      return { ok: false, error: "GSTIN is required when GST registration is enabled" };
+    }
+    if (!/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/.test(rawGstin)) {
+      return { ok: false, error: "Invalid GSTIN format" };
+    }
+    gstin = rawGstin;
+
+    const derivedStateCode = rawGstin.slice(0, 2);
+    if (!/^[0-9]{2}$/.test(derivedStateCode)) {
+      return { ok: false, error: "Invalid state code in GSTIN" };
+    }
+    gstStateCode = derivedStateCode;
+
+    const allowedRates = [0, 500, 1200, 1800, 2800];
+    const requestedRate = Number(input.gstRateBps ?? 500);
+    if (!allowedRates.includes(requestedRate)) {
+      return { ok: false, error: "GST rate must be one of: 0%, 5%, 12%, 18%, 28%" };
+    }
+    gstRateBps = requestedRate;
+
+    gstInclusive = Boolean(input.gstInclusive);
+
+    const rawHsn = String(input.hsnSacCode ?? "996331").trim();
+    if (!/^[0-9]{4,8}$/.test(rawHsn)) {
+      return { ok: false, error: "HSN/SAC code must be 4-8 digits" };
+    }
+    hsnSacCode = rawHsn;
+  } else {
+    // If not registered, clear GST fields
+    gstin = null;
+    gstStateCode = null;
+    gstRateBps = 500;
+    gstInclusive = false;
+    hsnSacCode = "996331";
+  }
+
+  const [updated] = await db
+    .update(restaurants)
+    .set({
+      gstRegistered,
+      gstin,
+      gstStateCode,
+      gstRateBps,
+      gstInclusive,
+      hsnSacCode,
+    })
+    .where(eq(restaurants.id, r.id))
+    .returning();
+  return { ok: true, restaurant: toRestaurantManageDto(updated) };
+}
+
+/**
  * Permanently remove an owner's listing together with its menu, connection,
  * integration sessions and order history. Requires the exact restaurant name
  * as an explicit, typed confirmation.
