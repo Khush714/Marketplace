@@ -76,7 +76,7 @@ test("nextEligibleBoundary skips non-processing days (bank holidays)", () => {
   const now = istDate(2026, 10, 16, 10, 0); // Mon Nov 16
   const boundary = nextEligibleBoundary(now, {
     cycle: "T1",
-    processingCalendar: calendarSet(["2026-11-17"]),
+    processingCalendar: calendarSet(["2026-11-17", "2026-11-18"]),
   });
   assert.equal(istParts(boundary).date, 18);
 });
@@ -104,7 +104,7 @@ test("scheduleChangeEffectiveDate: DAILY to WEEKLY applies from next Friday", ()
 });
 
 test("scheduleChangeEffectiveDate: WEEKLY to DAILY applies from next day", () => {
-  const now = istDate(2026, 10, 19, 10, 0); // Fri Nov 20
+  const now = istDate(2026, 10, 20, 10, 0); // Fri Nov 20
   const effective = scheduleChangeEffectiveDate(
     now,
     "WEEKLY",

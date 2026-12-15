@@ -1,7 +1,7 @@
 import "server-only";
 
 import { generateBatchForRestaurant } from "@/db/settlement-batches";
-import { getActiveSchedule } from "@/db/settlement-schedules";
+import { getActiveSchedule, listActiveSettlementRestaurantIds } from "@/db/settlement-schedules";
 import { isEnabled } from "@/lib/feature-flags";
 import type { SettlementCycle } from "@/lib/settlement-schedule";
 
@@ -22,7 +22,7 @@ export async function generateBatchesForProcessingDate(input: {
   skipped: number;
   results: { restaurantId: number; batchReference: string | null; status: string; error: string | null }[];
 }> {
-  if (!isEnabled("SETTLEMENT_BATCH_GENERATION_ENABLED") && !input.shadow) {
+  if (!isEnabled("SETTLEMENT_BATCH_GENERATION_ENABLED")) {
     return {
       processed: 0, generated: 0, skipped: 0,
       results: [{ restaurantId: 0, batchReference: null, status: "disabled", error: "Batch generation is disabled by feature flag." }],
@@ -30,7 +30,7 @@ export async function generateBatchesForProcessingDate(input: {
   }
 
   const processingDate = new Date(input.processingDate);
-  const restaurantIds = input.restaurantIds ?? [];
+  const restaurantIds = input.restaurantIds ?? await listActiveSettlementRestaurantIds();
 
   const results: { restaurantId: number; batchReference: string | null; status: string; error: string | null }[] = [];
   let generated = 0;

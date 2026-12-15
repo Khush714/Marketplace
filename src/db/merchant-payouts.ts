@@ -473,6 +473,17 @@ export async function approvePayoutBatch(
   });
 }
 
+/** Read-only history of payout batches for one authenticated restaurant. */
+export async function listMerchantPayoutBatches(restaurantId: number): Promise<MerchantPayoutBatchDto[]> {
+  const batches = await db
+    .select()
+    .from(merchantPayoutBatches)
+    .where(eq(merchantPayoutBatches.restaurantId, restaurantId))
+    .orderBy(desc(merchantPayoutBatches.createdAt))
+    .limit(100);
+  const linesByBatch = await loadBatchLines(db, batches.map((batch) => batch.id));
+  return batches.map((batch) => batchDto(batch, linesByBatch.get(batch.id) ?? []));
+}
 /** Merchant feed of approved payouts. Empty until a batch has been approved. */
 export async function listMerchantPayoutFeed(restaurantId: number) {
   const batches = await db

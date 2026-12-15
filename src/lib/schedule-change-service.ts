@@ -26,8 +26,8 @@ import { listProcessingCalendar } from "@/db/settlement-eligibility";
 
 export type ScheduleChangeResult = {
   requestId: number;
-  decision: "APPROVED";
-  effectiveAt: Date;
+  decision: "APPROVED" | "FAILED";
+  effectiveAt: Date | null;
   previousCycle: SettlementCycle | null;
   newCycle: SettlementCycle;
   weeklyDay: string | null;
@@ -62,15 +62,17 @@ export async function autoApproveScheduleChange(
       throw new Error(`Schedule change request ${requestId} not found.`);
     }
     if (request.decision !== "PENDING") {
-      // Already decided — return the existing result idempotently.
+      if (request.decision !== "APPROVED") {
+        throw new Error(`Schedule change request is already ${request.decision}.`);
+      }
       return {
         requestId: request.id,
-        decision: request.decision as "APPROVED",
+        decision: "APPROVED",
         effectiveAt: request.requestedEffectiveAt ?? new Date(),
         previousCycle: null,
         newCycle: request.requestedCycle as SettlementCycle,
         weeklyDay: request.requestedWeeklyDay ?? null,
-        reason: "Already decided.",
+        reason: "Already approved.",
       };
     }
 
@@ -203,8 +205,8 @@ export async function autoApprovePendingRequests(
       // One failed request must not block others.
       results.push({
         requestId: request.id,
-        decision: "APPROVED",
-        effectiveAt: new Date(),
+        decision: "FAILED",
+        effectiveAt: null,
         previousCycle: null,
         newCycle: request.requestedCycle as SettlementCycle,
         weeklyDay: request.requestedWeeklyDay ?? null,

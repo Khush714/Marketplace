@@ -268,13 +268,14 @@ export async function generateBatchForRestaurant(input: {
     };
   }
 
+  const batch = await db.transaction(async (tx) => {
   // Create the batch record.
   const reference = `${BATCH_REFERENCE_PREFIX}${randomBytes(12).toString("hex")}`;
   const periodStart = new Date(input.processingDate);
   periodStart.setUTCHours(0, 0, 0, 0);
   const periodEnd = new Date(periodStart.getTime() + 86_400_000);
 
-  const [batch] = await db
+  const [batch] = await tx
     .insert(merchantPayoutBatches)
     .values({
       restaurantId: input.restaurantId,
@@ -302,7 +303,7 @@ export async function generateBatchForRestaurant(input: {
     .returning();
 
   // Insert batch lines.
-  const insertedLines = await db
+  const insertedLines = await tx
     .insert(merchantPayoutBatchLines)
     .values(preview.lines.map((line) => ({
       restaurantId: input.restaurantId,
@@ -328,7 +329,7 @@ export async function generateBatchForRestaurant(input: {
 
   // Ledger entries: available -> reserved for each line.
   const totalReserved = preview.totals.netPaise;
-  await db.insert(settlementLedgerEntries).values({
+  await tx.insert(settlementLedgerEntries).values({
     restaurantId: input.restaurantId,
     entryType: "batch_reserve",
     debitAccount: "available",
@@ -346,7 +347,7 @@ export async function generateBatchForRestaurant(input: {
   });
 
   // Audit event.
-  await db.insert(financialAuditEvents).values({
+  await tx.insert(financialAuditEvents).values({
     restaurantId: input.restaurantId,
     eventType: "BATCH_CREATED",
     entityType: "payout_batch",
@@ -367,7 +368,7 @@ export async function generateBatchForRestaurant(input: {
   });
 
   // Batch event.
-  await db.insert(merchantPayoutEvents).values({
+  await tx.insert(merchantPayoutEvents).values({
     restaurantId: input.restaurantId,
     batchId: batch.id,
     eventType: "BATCH_CREATED",
@@ -375,6 +376,23 @@ export async function generateBatchForRestaurant(input: {
     createdAt: now,
   });
 
+
+    return batch;
+  }).catch(async (error: unknown) => {
+    if (!isBatchIdempotencyConflict(error)) throw error;
+
+    const [existingBatch] = await db
+      .select()
+      .from(merchantPayoutBatches)
+      .where(and(
+        eq(merchantPayoutBatches.restaurantId, input.restaurantId),
+        eq(merchantPayoutBatches.idempotencyKey, idempotencyKey),
+      ))
+      .limit(1);
+
+    if (!existingBatch) throw error;
+    return existingBatch;
+  });
   return {
     batch: {
       reference: batch.reference,
@@ -384,6 +402,16 @@ export async function generateBatchForRestaurant(input: {
     },
     exclusions: preview.exclusions,
   };
+}
+
+function isBatchIdempotencyConflict(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const row = error as { code?: unknown; constraint?: unknown };
+  return (
+    row.code === "23505" &&
+    typeof row.constraint === "string" &&
+    row.constraint.includes("merchant_payout_batches_restaurant_idem_idx")
+  );
 }
 
 /** Helper to format paise as rupee string for descriptions. */

@@ -60,6 +60,16 @@ export type SettlementRecordResult = {
   records: { id: number; externalId: string; netPayablePaise: number }[];
 };
 
+function isSettlementRecordIdempotencyConflict(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const row = error as { code?: unknown; constraint?: unknown };
+  return (
+    row.code === "23505" &&
+    typeof row.constraint === "string" &&
+    row.constraint.includes("settlement_records_restaurant_order_version_idx")
+  );
+}
+
 /**
  * Generate settlement records for all captured payments in a time window
  * that don't already have a settlement record.
@@ -148,7 +158,8 @@ export async function generateSettlementRecordsForWindow(input: {
       calculationVersion,
     };
 
-    const [record] = await db
+    const record = await db.transaction(async (tx) => {
+      const [record] = await tx
       .insert(settlementRecords)
       .values({
         restaurantId: recordInput.restaurantId,
@@ -173,7 +184,7 @@ export async function generateSettlementRecordsForWindow(input: {
       .returning();
 
     // Ledger entry: pending -> available (order becomes eligible for payout).
-    await db.insert(settlementLedgerEntries).values({
+    await tx.insert(settlementLedgerEntries).values({
       restaurantId: record.restaurantId,
       entryType: "order_eligible",
       debitAccount: "pending",
@@ -191,7 +202,7 @@ export async function generateSettlementRecordsForWindow(input: {
     });
 
     // Audit event.
-    await db.insert(financialAuditEvents).values({
+    await tx.insert(financialAuditEvents).values({
       restaurantId: record.restaurantId,
       eventType: "SETTLEMENT_RECORD_CREATED",
       entityType: "settlement_record",
@@ -207,6 +218,32 @@ export async function generateSettlementRecordsForWindow(input: {
       sourceSystem: "marketplace",
       createdAt: now,
     });
+
+      return record;
+    }).catch(async (error: unknown) => {
+      if (!isSettlementRecordIdempotencyConflict(error)) throw error;
+
+      const [existingRecord] = await db
+        .select({ id: settlementRecords.id })
+        .from(settlementRecords)
+        .where(
+          and(
+            eq(settlementRecords.restaurantId, recordInput.restaurantId),
+            eq(settlementRecords.marketplaceOrderId, recordInput.marketplaceOrderId),
+            eq(settlementRecords.calculationVersion, calculationVersion),
+            eq(settlementRecords.eligible, true),
+          ),
+        )
+        .limit(1);
+
+      if (!existingRecord) throw error;
+      return null;
+    });
+
+    if (!record) {
+      skippedCount += 1;
+      continue;
+    }
 
     created.push({
       id: record.id,

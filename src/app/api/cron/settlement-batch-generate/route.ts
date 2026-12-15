@@ -41,9 +41,29 @@ async function run() {
   );
 
   const restaurantIdsRaw = process.env.BATCH_GENERATION_RESTAURANT_IDS;
-  const restaurantIds = restaurantIdsRaw
-    ? restaurantIdsRaw.split(",").map((s) => Number(s.trim())).filter((n) => Number.isFinite(n))
-    : undefined;
+  let restaurantIds: number[] | undefined;
+
+  if (restaurantIdsRaw !== undefined && restaurantIdsRaw.trim() !== "") {
+    const entries = restaurantIdsRaw.split(",").map((value) => value.trim());
+    const parsedIds = entries.map((value) => Number(value));
+
+    const invalid =
+      entries.some((value) => !/^[1-9]\d*$/.test(value)) ||
+      parsedIds.some((value) => !Number.isSafeInteger(value) || value <= 0) ||
+      new Set(parsedIds).size !== parsedIds.length;
+
+    if (invalid) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: "Invalid BATCH_GENERATION_RESTAURANT_IDS. Provide unique, positive integer IDs separated by commas.",
+        },
+        { status: 400, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+
+    restaurantIds = parsedIds;
+  }
 
   const result = await generateBatchesForProcessingDate({
     processingDate,

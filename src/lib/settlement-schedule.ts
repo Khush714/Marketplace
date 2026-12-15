@@ -135,13 +135,18 @@ export function payoutProcessingDate(
   return fromIST(result);
 }
 
+const MAX_CALENDAR_SEARCH_DAYS = 365;
+
 /** Advance a date to the next processing day in the calendar. */
 function skipToProcessingDay(date: Date, calendar: ReadonlySet<string>): Date {
   let result = new Date(date.getTime());
-  while (calendar.size > 0) {
+  for (let searched = 0; calendar.size > 0 && searched < MAX_CALENDAR_SEARCH_DAYS; searched += 1) {
     const key = result.toISOString().slice(0, 10);
-    if (calendar.has(key)) break;
+    if (calendar.has(key)) return result;
     result = new Date(result.getTime() + DAY_MS);
+  }
+  if (calendar.size > 0) {
+    throw new Error("No processing day found within the 365-day calendar horizon.");
   }
   return result;
 }
@@ -150,8 +155,13 @@ function skipToProcessingDay(date: Date, calendar: ReadonlySet<string>): Date {
 function addBusinessDays(date: Date, days: number, calendar: ReadonlySet<string>): Date {
   let result = new Date(date.getTime());
   let added = 0;
+  let searched = 0;
   while (added < days) {
+    if (searched >= MAX_CALENDAR_SEARCH_DAYS) {
+      throw new Error("Insufficient processing calendar coverage within 365 days.");
+    }
     result = new Date(result.getTime() + DAY_MS);
+    searched += 1;
     const key = result.toISOString().slice(0, 10);
     if (calendar.size === 0 || calendar.has(key)) {
       added += 1;
@@ -164,17 +174,23 @@ function addBusinessDays(date: Date, days: number, calendar: ReadonlySet<string>
 function nextWeekday(date: Date, targetDay: string, calendar: ReadonlySet<string>): Date {
   const target = DAY_MAP[targetDay.toUpperCase()] ?? DAY_MAP[DEFAULT_WEEKLY_DAY];
   let result = new Date(date.getTime());
-  // Advance until we land on the target weekday.
-  while (result.getUTCDay() !== target) {
+  // Weekly settlement always targets a future occurrence.
+  // If the input is already the configured weekday, use next week's occurrence.
+  if (result.getUTCDay() === target) {
+    result = new Date(result.getTime() + 7 * DAY_MS);
+  } else {
+    while (result.getUTCDay() !== target) {
+      result = new Date(result.getTime() + DAY_MS);
+    }
+  }
+  // Non-processing target dates are skipped afterward.
+  for (let searched = 0; calendar.size > 0 && searched < MAX_CALENDAR_SEARCH_DAYS; searched += 1) {
+    const key = result.toISOString().slice(0, 10);
+    if (calendar.has(key)) return result;
     result = new Date(result.getTime() + DAY_MS);
   }
-  // If the target day equals the input date but processing already happened,
-  // the caller decides whether to roll forward; here we return the date itself.
-  // Non-processing days are skipped afterward.
-  while (calendar.size > 0) {
-    const key = result.toISOString().slice(0, 10);
-    if (calendar.has(key)) break;
-    result = new Date(result.getTime() + DAY_MS);
+  if (calendar.size > 0) {
+    throw new Error("No weekly processing day found within the 365-day calendar horizon.");
   }
   return result;
 }
@@ -282,6 +298,20 @@ export function scheduleChangeEffectiveDate(
   if (currentCycle === requestedCycle) {
     return new Date(now.getTime());
   }
+
+  // WEEKLY -> DAILY always starts on the next calendar day,
+  // regardless of the daily cutoff; non-processing dates are skipped.
+  if (currentCycle === "WEEKLY" && requestedCycle === "DAILY") {
+    const ist = toIST(now);
+    const nextDay = new Date(
+      Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate() + 1),
+    );
+    return fromIST(skipToProcessingDay(
+      nextDay,
+      input.processingCalendar ?? new Set<string>(),
+    ));
+  }
+
   return nextEligibleBoundary(now, {
     cycle: requestedCycle,
     cutoffTime: input.cutoffTime,

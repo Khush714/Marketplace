@@ -60,6 +60,16 @@ export async function getActiveSchedule(restaurantId: number): Promise<ScheduleD
   return scheduleDto(rows[0]);
 }
 
+/** List distinct restaurants that currently have an active settlement schedule. */
+export async function listActiveSettlementRestaurantIds(): Promise<number[]> {
+  const rows = await db
+    .select({ restaurantId: settlementSchedules.restaurantId })
+    .from(settlementSchedules)
+    .where(eq(settlementSchedules.status, "active"));
+
+  return [...new Set(rows.map((row) => row.restaurantId))];
+}
+
 /** Fetch any schedule (active or not) for a restaurant. */
 export async function getScheduleByRestaurant(restaurantId: number): Promise<ScheduleDto | null> {
   const rows = await db
