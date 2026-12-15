@@ -1916,7 +1916,7 @@ export type SupportMessageRow = typeof supportMessages.$inferSelect;
 /** Settlement schedules: one active schedule per restaurant, versioned. */
 export const settlementSchedules = pgTable("settlement_schedules", {
   id: serial("id").primaryKey(),
-  restaurantId: integer("restaurant_id").notNull().unique().references(() => restaurants.id, { onDelete: "cascade" }),
+  restaurantId: integer("restaurant_id").notNull().references(() => restaurants.id, { onDelete: "cascade" }),
   cycle: text("cycle").notNull(),
   weeklyDay: text("weekly_day").notNull().default("FRIDAY"),
   status: text("status").notNull().default("active"),
@@ -1927,7 +1927,12 @@ export const settlementSchedules = pgTable("settlement_schedules", {
   approvedBy: text("approved_by"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-}, (t) => [index("settlement_schedules_restaurant_idx").on(t.restaurantId)]);
+}, (t) => [
+  index("settlement_schedules_restaurant_idx").on(t.restaurantId),
+  uniqueIndex("settlement_schedules_one_active_per_restaurant_idx")
+    .on(t.restaurantId)
+    .where(sql`${t.status} = 'active'`),
+]);
 
 /** Schedule change requests from restaurants. */
 export const settlementScheduleRequests = pgTable("settlement_schedule_requests", {
@@ -2006,6 +2011,7 @@ export const settlementCalendars = pgTable("settlement_calendar", {
   source: text("source"),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
+  primaryKey({ columns: [t.calendarDate, t.region, t.processingRail] }),
   index("settlement_calendar_date_idx").on(t.calendarDate, t.isProcessingDay),
 ]);
 

@@ -18,8 +18,9 @@ import {
   nextEligibleBoundary,
   normalizeSettlementCycle,
   type SettlementCycle,
+  IST_OFFSET_MS,
 } from "@/lib/settlement-schedule";
-import { listProcessingCalendar } from "@/db/settlement-eligibility";
+import { getCompleteProcessingCalendar, getRequiredSettlementPolicy } from "@/db/settlement-eligibility";
 import { getActiveSchedule } from "@/db/settlement-schedules";
 import { buildPayoutPreview, type PayoutSettlementInput } from "@/lib/payout-core";
 
@@ -49,23 +50,22 @@ export async function generateBatchesForDate(input: {
   const dryRun = input.dryRun ?? false;
   const restaurantIds = input.restaurantIds;
 
-  const calendarRows = await listProcessingCalendar({
+  // The date engine supports a maximum 365-day search from a captured date.
+  // Validate a bounded window on both sides of the target; missing dates block
+  // generation instead of being silently treated as bank-processing days.
+  const calendarFrom = new Date(processingDate.getTime() - 365 * 86_400_000);
+  const calendarTo = new Date(processingDate.getTime() + 365 * 86_400_000);
+  const processingCalendar = await getCompleteProcessingCalendar({
     region: "IN",
     processingRail: "upi_imps",
-    from: processingDate,
-    to: processingDate,
+    from: calendarFrom,
+    to: calendarTo,
   });
-  const isProcessingDay = calendarRows.length > 0 ? calendarRows[0].isProcessingDay : true;
-  if (!isProcessingDay) {
+
+  const targetDateKey = processingDate.toISOString().slice(0, 10);
+  if (!processingCalendar.has(targetDateKey)) {
     return { processed: 0, generated: 0, skipped: 0, batches: [] };
   }
-
-  // Load the full processing calendar for boundary computation.
-  const allCalendarRows = await listProcessingCalendar({
-    region: "IN",
-    processingRail: "upi_imps",
-  });
-  const processingCalendar = new Set(allCalendarRows.filter((row) => row.isProcessingDay).map((row) => row.date));
 
   // Get restaurants with active schedules.
   const schedules = await db
@@ -148,9 +148,14 @@ export async function generateBatchForRestaurant(input: {
     return { batch: null, exclusions: [] };
   }
 
-  const cycle = input.cycle;
+  const cycle = normalizeSettlementCycle(input.cycle);
   const weeklyDay = input.weeklyDay ?? schedule.weeklyDay ?? "FRIDAY";
-  const calendar = input.processingCalendar ?? new Set<string>();
+  const calendar = input.processingCalendar;
+  if (!calendar || calendar.size === 0) {
+    throw new Error("A complete processing calendar is required before payout batch generation.");
+  }
+  const policy = await getRequiredSettlementPolicy(cycle);
+  const cutoffTime = policy.cutoffTime;
   const dryRun = input.dryRun ?? false;
   const now = new Date();
 
@@ -193,18 +198,30 @@ export async function generateBatchForRestaurant(input: {
       continue;
     }
 
+    const capturedIstDate = new Date(record.capturedAt.getTime() + IST_OFFSET_MS);
+    capturedIstDate.setUTCHours(0, 0, 0, 0);
+    const earliestSupportedDate = new Date(input.processingDate.getTime() - 365 * 86_400_000);
+    if (capturedIstDate < earliestSupportedDate) {
+      throw new Error(
+        `Settlement ${record.externalId} is older than the supported 365-day processing calendar horizon. Review it before generating a batch.`,
+      );
+    }
+
     const processing = payoutProcessingDate(record.capturedAt, {
       cycle,
-      cutoffTime: "18:00", // Default cutoff; comes from schedule config in future
+      cutoffTime,
       weeklyDay,
       processingCalendar: calendar,
     });
 
-    // Normalize both dates to start of day for comparison.
-    const procStart = new Date(processing.getFullYear(), processing.getMonth(), processing.getDate());
-    const targetStart = new Date(input.processingDate.getFullYear(), input.processingDate.getMonth(), input.processingDate.getDate());
+    // payoutProcessingDate returns a UTC instant for IST midnight.
+    // Shift it back to an IST date key before comparing with the cron target.
+    const processingDateKey = new Date(processing.getTime() + IST_OFFSET_MS)
+      .toISOString()
+      .slice(0, 10);
+    const targetDateKey = input.processingDate.toISOString().slice(0, 10);
 
-    if (procStart.getTime() === targetStart.getTime()) {
+    if (processingDateKey === targetDateKey) {
       dueRecords.push({ record, processingDate: processing });
     }
   }

@@ -11,8 +11,9 @@ import {
   normalizeSettlementCycle,
   scheduleChangeEffectiveDate,
   type SettlementCycle,
+  IST_OFFSET_MS,
 } from "@/lib/settlement-schedule";
-import { listProcessingCalendar } from "@/db/settlement-eligibility";
+import { getCompleteProcessingCalendar, getRequiredSettlementPolicy } from "@/db/settlement-eligibility";
 
 /**
  * Schedule change service: auto-approves restaurant cycle-change requests
@@ -92,27 +93,30 @@ export async function autoApproveScheduleChange(
     const requestedCycle = normalizeSettlementCycle(request.requestedCycle);
     const weeklyDay = request.requestedWeeklyDay ?? "FRIDAY";
 
-    // Load the processing calendar for boundary computation.
-    const calendarRows = await listProcessingCalendar({
+    // Require explicit calendar classifications for the next 365 days.
+    const now = new Date();
+    const istNow = new Date(now.getTime() + IST_OFFSET_MS);
+    const calendarFrom = new Date(Date.UTC(
+      istNow.getUTCFullYear(),
+      istNow.getUTCMonth(),
+      istNow.getUTCDate(),
+    ));
+    const calendarTo = new Date(calendarFrom.getTime() + 365 * 86_400_000);
+    const processingCalendar = await getCompleteProcessingCalendar({
       region: "IN",
       processingRail: "upi_imps",
+      from: calendarFrom,
+      to: calendarTo,
     });
-    const processingCalendar = new Set(
-      calendarRows
-        .filter((row) => row.isProcessingDay)
-        .map((row) => row.date),
-    );
+    const policy = await getRequiredSettlementPolicy(requestedCycle);
 
     // Compute effective date: next eligible boundary under the new cycle.
-    const now = new Date();
     const effectiveAt = scheduleChangeEffectiveDate(
       now,
       previousCycle ?? requestedCycle,
       requestedCycle,
       {
-        cutoffTime: currentSchedule?.cutoffPolicyId
-          ? undefined // cutoff comes from schedule; use default for now
-          : undefined,
+        cutoffTime: policy.cutoffTime,
         weeklyDay,
         processingCalendar,
       },
@@ -131,19 +135,17 @@ export async function autoApproveScheduleChange(
       .where(eq(settlementScheduleRequests.id, requestId))
       .returning();
 
-    // Activate the new schedule version if there's a current schedule.
-    let newSchedule: typeof currentSchedule | null = null;
-    if (currentSchedule) {
-      newSchedule = await activateScheduleVersionInTx(tx, {
-        restaurantId: request.restaurantId,
-        cycle: requestedCycle,
-        weeklyDay,
-        effectiveFrom: effectiveAt,
-        previousScheduleId: currentSchedule.id,
-        approvedBy: "system",
-        reason: `Schedule change request ${requestId}: ${previousCycle} → ${requestedCycle}`,
-      });
-    }
+    // Always activate a schedule version. With no current schedule this
+    // creates the restaurant's initial version (version 1).
+    const newSchedule = await activateScheduleVersionInTx(tx, {
+      restaurantId: request.restaurantId,
+      cycle: requestedCycle,
+      weeklyDay,
+      effectiveFrom: effectiveAt,
+      previousScheduleId: currentSchedule?.id,
+      approvedBy: "system",
+      reason: `Schedule change request ${requestId}: ${previousCycle ?? "NONE"} to ${requestedCycle}`,
+    });
 
     // Record the schedule change event.
     await tx.insert(settlementScheduleEvents).values({
@@ -224,16 +226,18 @@ async function activateScheduleVersionInTx(
     cycle: SettlementCycle;
     weeklyDay: string;
     effectiveFrom: Date;
-    previousScheduleId: number;
+    previousScheduleId?: number;
     approvedBy?: string;
     reason?: string;
   },
 ): Promise<typeof settlementSchedules.$inferSelect> {
-  // Mark the previous schedule as superseded.
-  await tx
-    .update(settlementSchedules)
-    .set({ status: "superseded", effectiveTo: input.effectiveFrom, updatedAt: new Date() })
-    .where(eq(settlementSchedules.id, input.previousScheduleId));
+  // Supersede the previous version when one exists.
+  if (input.previousScheduleId !== undefined) {
+    await tx
+      .update(settlementSchedules)
+      .set({ status: "superseded", effectiveTo: input.effectiveFrom, updatedAt: new Date() })
+      .where(eq(settlementSchedules.id, input.previousScheduleId));
+  }
 
   // Fetch the latest version number.
   const rows = await tx

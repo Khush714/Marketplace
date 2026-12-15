@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, gte, lte } from "drizzle-orm";
 import { db } from "@/db";
 import {
   settlementCalendars,
@@ -51,6 +51,37 @@ export async function getSettlementPolicy(cycle: string): Promise<EligibilityPol
     cutoffTime: row.cutoffTime,
     minAccountAgeDays: typeof rules.minAccountAgeDays === "number" ? rules.minAccountAgeDays : defaultPolicyForCycle(cycle).minAccountAgeDays,
     maxRefundRateBps: typeof rules.maxRefundRateBps === "number" ? rules.maxRefundRateBps : defaultPolicyForCycle(cycle).maxRefundRateBps,
+  };
+}
+
+/**
+ * Fetch a configured active payout policy. Unlike the eligibility helper,
+ * this never falls back to a default: payout execution must use an explicit
+ * active policy row with a valid IST cutoff.
+ */
+export async function getRequiredSettlementPolicy(cycle: string): Promise<EligibilityPolicy> {
+  const rows = await db
+    .select()
+    .from(settlementPolicies)
+    .where(and(eq(settlementPolicies.cycle, cycle), eq(settlementPolicies.active, true)))
+    .orderBy(desc(settlementPolicies.version))
+    .limit(1);
+
+  const row = rows[0];
+  if (!row) {
+    throw new Error(`No active settlement policy is configured for cycle ${cycle}. Payout processing is blocked.`);
+  }
+  if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(row.cutoffTime)) {
+    throw new Error(`The active ${cycle} settlement policy has an invalid cutoff time.`);
+  }
+
+  const rules = (row.eligibilityRules ?? {}) as Record<string, unknown>;
+  const defaults = defaultPolicyForCycle(cycle);
+  return {
+    cycle: row.cycle,
+    cutoffTime: row.cutoffTime,
+    minAccountAgeDays: typeof rules.minAccountAgeDays === "number" ? rules.minAccountAgeDays : defaults.minAccountAgeDays,
+    maxRefundRateBps: typeof rules.maxRefundRateBps === "number" ? rules.maxRefundRateBps : defaults.maxRefundRateBps,
   };
 }
 
@@ -171,6 +202,56 @@ export async function getLatestEligibility(restaurantId: number, requestedCycle:
   };
 }
 
+
+/**
+ * Load a fully classified processing calendar range.
+ * Every date must have an explicit row, including weekends and holidays.
+ * Missing dates fail closed; they are never assumed to be processing days.
+ */
+export async function getCompleteProcessingCalendar(options: {
+  region?: string;
+  processingRail?: string;
+  from: Date;
+  to: Date;
+}): Promise<ReadonlySet<string>> {
+  const from = new Date(options.from);
+  const to = new Date(options.to);
+  from.setUTCHours(0, 0, 0, 0);
+  to.setUTCHours(0, 0, 0, 0);
+
+  if (!Number.isFinite(from.getTime()) || !Number.isFinite(to.getTime()) || from > to) {
+    throw new Error("Invalid processing calendar coverage range.");
+  }
+
+  const expectedDates: string[] = [];
+  for (const cursor = new Date(from); cursor <= to; cursor.setUTCDate(cursor.getUTCDate() + 1)) {
+    expectedDates.push(cursor.toISOString().slice(0, 10));
+  }
+
+  const rows = await listProcessingCalendar({
+    region: options.region ?? "IN",
+    processingRail: options.processingRail ?? "upi_imps",
+    from,
+    to,
+  });
+
+  if (rows.length !== expectedDates.length) {
+    throw new Error(
+      `Incomplete processing calendar: expected ${expectedDates.length} classified dates from ${expectedDates[0]} to ${expectedDates[expectedDates.length - 1]}, found ${rows.length}. Payout processing is blocked until the calendar is complete.`,
+    );
+  }
+
+  for (let i = 0; i < expectedDates.length; i += 1) {
+    if (rows[i]?.date !== expectedDates[i]) {
+      throw new Error(
+        `Incomplete processing calendar: missing classification for ${expectedDates[i]}. Payout processing is blocked until the calendar is complete.`,
+      );
+    }
+  }
+
+  return new Set(rows.filter((row) => row.isProcessingDay).map((row) => row.date));
+}
+
 /** List processing calendar days for a region/rail. */
 export async function listProcessingCalendar(options: {
   region?: string;
@@ -180,8 +261,8 @@ export async function listProcessingCalendar(options: {
   isProcessingDay?: boolean;
 }): Promise<{ date: string; isProcessingDay: boolean; holidayName: string | null }[]> {
   const conditions = [eq(settlementCalendars.region, options.region ?? "IN"), eq(settlementCalendars.processingRail, options.processingRail ?? "upi_imps")];
-  if (options.from) conditions.push(eq(settlementCalendars.calendarDate, options.from.toISOString().slice(0, 10)));
-  if (options.to) conditions.push(eq(settlementCalendars.calendarDate, options.to.toISOString().slice(0, 10)));
+  if (options.from) conditions.push(gte(settlementCalendars.calendarDate, options.from.toISOString().slice(0, 10)));
+  if (options.to) conditions.push(lte(settlementCalendars.calendarDate, options.to.toISOString().slice(0, 10)));
   if (options.isProcessingDay !== undefined) conditions.push(eq(settlementCalendars.isProcessingDay, options.isProcessingDay));
 
   const rows = await db
