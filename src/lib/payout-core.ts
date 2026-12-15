@@ -10,14 +10,24 @@ export const PAYOUT_CYCLES = ["weekly", "fortnightly", "monthly"] as const;
 export type PayoutCycle = (typeof PAYOUT_CYCLES)[number];
 
 export const PAYOUT_BATCH_STATUSES = [
-  "PREVIEW",
+  "DRAFT",
+  "VALIDATED",
+  "FROZEN",
   "APPROVED",
   "PROCESSING",
   "PAID",
+  "PARTIALLY_PAID",
   "FAILED",
   "CANCELLED",
+  "RECONCILIATION_REQUIRED",
 ] as const;
 export type PayoutBatchStatus = (typeof PAYOUT_BATCH_STATUSES)[number];
+
+// Canonical alias: PREVIEW = DRAFT for backward compatibility with existing
+// merchant_payout_batches rows that may still carry "PREVIEW".
+export const BATCH_STATUS_ALIASES: Record<string, PayoutBatchStatus> = {
+  PREVIEW: "DRAFT",
+} as const;
 
 const DAY_MS = 86_400_000;
 const FORTNIGHT_ANCHOR_MS = Date.UTC(2026, 0, 5);
@@ -249,12 +259,16 @@ export function buildPayoutPreview(input: {
 }
 
 const BATCH_TRANSITIONS: Record<PayoutBatchStatus, readonly PayoutBatchStatus[]> = {
-  PREVIEW: ["APPROVED", "CANCELLED"],
-  APPROVED: ["PROCESSING", "FAILED", "CANCELLED"],
-  PROCESSING: ["PAID", "FAILED"],
-  PAID: [],
-  FAILED: ["PROCESSING"],
+  DRAFT: ["VALIDATED", "CANCELLED"],
+  VALIDATED: ["FROZEN", "CANCELLED"],
+  FROZEN: ["APPROVED", "CANCELLED"],
+  APPROVED: ["PROCESSING", "CANCELLED", "RECONCILIATION_REQUIRED"],
+  PROCESSING: ["PAID", "PARTIALLY_PAID", "FAILED", "CANCELLED"],
+  PAID: ["RECONCILIATION_REQUIRED"],
+  PARTIALLY_PAID: ["PROCESSING", "FAILED", "CANCELLED", "RECONCILIATION_REQUIRED"],
+  FAILED: ["PROCESSING", "CANCELLED"],
   CANCELLED: [],
+  RECONCILIATION_REQUIRED: ["PROCESSING", "PAID", "CANCELLED"],
 };
 
 export function canAdvancePayoutBatch(from: PayoutBatchStatus, to: PayoutBatchStatus): boolean {
@@ -263,4 +277,37 @@ export function canAdvancePayoutBatch(from: PayoutBatchStatus, to: PayoutBatchSt
 
 export function assertPayoutBatchTransition(from: PayoutBatchStatus, to: PayoutBatchStatus): void {
   if (!canAdvancePayoutBatch(from, to)) throw new PayoutInputError(`Cannot move payout batch ${from} → ${to}.`);
+}
+
+/** Normalize a stored status string to the canonical status type. */
+export function normalizePayoutBatchStatus(value: unknown): PayoutBatchStatus {
+  if (typeof value !== "string") throw new PayoutInputError("Batch status is required.");
+  const status = value.trim().toUpperCase() as PayoutBatchStatus;
+  const aliased = BATCH_STATUS_ALIASES[status];
+  if (aliased) return aliased;
+  if (!PAYOUT_BATCH_STATUSES.includes(status)) {
+    throw new PayoutInputError(`Unsupported batch status: ${value}.`);
+  }
+  return status;
+}
+
+/**
+ * Check whether a batch is in a terminal state (no further transitions possible).
+ */
+export function isTerminalBatchStatus(status: PayoutBatchStatus): boolean {
+  return status === "PAID" || status === "CANCELLED";
+}
+
+/**
+ * Check whether a batch is frozen (money locked, no silent mutation allowed).
+ */
+export function isFrozenBatchStatus(status: PayoutBatchStatus): boolean {
+  return status === "FROZEN" || status === "APPROVED" || status === "PROCESSING" || status === "PAID";
+}
+
+/**
+ * Check whether a batch has been paid (provider confirmation, not just request acceptance).
+ */
+export function isPaidBatchStatus(status: PayoutBatchStatus): boolean {
+  return status === "PAID";
 }

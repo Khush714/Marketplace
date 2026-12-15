@@ -130,15 +130,17 @@ test("checksum changes with the exact settlement set and is order independent", 
   assert.notEqual(forward.checksum, payoutChecksum([{ settlementExternalId: "a", netPaise: 48_500 }]));
 });
 
-test("batch transitions do not allow a preview or cancelled batch to move money", () => {
-  assertPayoutBatchTransition("PREVIEW", "APPROVED");
+test("batch transitions do not allow a draft or cancelled batch to move money", () => {
+  assertPayoutBatchTransition("DRAFT", "VALIDATED");
+  assertPayoutBatchTransition("VALIDATED", "FROZEN");
+  assertPayoutBatchTransition("FROZEN", "APPROVED");
   assertPayoutBatchTransition("APPROVED", "PROCESSING");
-  assert.throws(() => assertPayoutBatchTransition("PREVIEW", "PAID"), PayoutInputError);
+  assert.throws(() => assertPayoutBatchTransition("DRAFT", "PAID"), PayoutInputError);
   assert.throws(() => assertPayoutBatchTransition("PAID", "PROCESSING"), PayoutInputError);
   assert.throws(() => assertPayoutBatchTransition("CANCELLED", "APPROVED"), PayoutInputError);
 });
 
-test("Merchant feed hides previews and cancellations and never exposes raw destinations", () => {
+test("Merchant feed hides drafts and cancellations and never exposes raw destinations", () => {
   const line = { settlementExternalId: "payment:pay_1", netPaise: 48_500 };
   const base = {
     reference: "pb_1",
@@ -149,7 +151,7 @@ test("Merchant feed hides previews and cancellations and never exposes raw desti
     maskedLabel: "Bank ••••1234 (HDFC0000001)",
     allocations: [line],
   };
-  assert.equal(toMerchantPayoutBatch({ ...base, status: "PREVIEW" }), null);
+  assert.equal(toMerchantPayoutBatch({ ...base, status: "DRAFT" }), null);
   assert.equal(toMerchantPayoutBatch({ ...base, status: "CANCELLED" }), null);
   assert.deepEqual(toMerchantPayoutBatch({ ...base, status: "APPROVED" }), {
     reference: "pb_1",

@@ -1,0 +1,82 @@
+import { NextRequest, NextResponse } from "next/server";
+import { desc, eq } from "drizzle-orm";
+import { db } from "@/db";
+import { merchantPayoutBatches, merchantPayoutBatchLines } from "@/db/schema";
+import { requireOpsToken } from "@/lib/ops-auth";
+import { normalizePayoutBatchStatus } from "@/lib/payout-core";
+
+export const dynamic = "force-dynamic";
+
+/**
+ * Admin: list all payout batches across restaurants.
+ * Requires ops token (separated from Merchant App token).
+ */
+export async function GET(req: NextRequest) {
+  const denied = requireOpsToken(req);
+  if (denied) return denied;
+
+  try {
+    const rows = await db
+      .select()
+      .from(merchantPayoutBatches)
+      .orderBy(desc(merchantPayoutBatches.createdAt))
+      .limit(200);
+
+    const batches = await Promise.all(
+      rows.map(async (row) => {
+        const lines = await db
+          .select()
+          .from(merchantPayoutBatchLines)
+          .where(eq(merchantPayoutBatchLines.batchId, row.id));
+        return {
+          id: row.id,
+          reference: row.reference,
+          restaurantId: row.restaurantId,
+          cycle: row.cycle,
+          status: normalizePayoutBatchStatus(row.status),
+          periodStart: row.periodStart.toISOString(),
+          periodEnd: row.periodEnd.toISOString(),
+          targetProcessingDate: row.targetProcessingDate?.toISOString() ?? null,
+          actualProcessingDate: row.actualProcessingDate?.toISOString() ?? null,
+          batchType: row.batchType,
+          grossCents: row.grossCents,
+          commissionCents: row.commissionCents,
+          refundCents: row.refundCents,
+          adjustmentCents: row.adjustmentCents,
+          netCents: row.netCents,
+          lineCount: row.lineCount,
+          checksum: row.checksum,
+          approvedAt: row.approvedAt?.toISOString() ?? null,
+          paidAt: row.paidAt?.toISOString() ?? null,
+          failureCode: row.failureCode,
+          failureMessage: row.failureMessage,
+          scheduleId: row.scheduleId,
+          scheduleVersion: row.scheduleVersion,
+          lines: lines.map((line) => ({
+            id: line.id,
+            settlementExternalId: line.settlementExternalId,
+            marketplaceOrderId: line.marketplaceOrderId,
+            grossCents: line.grossCents,
+            commissionCents: line.commissionCents,
+            refundCents: line.refundCents,
+            adjustmentCents: line.adjustmentCents,
+            netCents: line.netCents,
+            currency: line.currency,
+            capturedAt: line.capturedAt.toISOString(),
+            reservedPaise: line.reservedPaise,
+            allocatedPaise: line.allocatedPaise,
+          })),
+          createdAt: row.createdAt.toISOString(),
+          updatedAt: row.updatedAt.toISOString(),
+        };
+      }),
+    );
+
+    return NextResponse.json({ ok: true, batches }, { headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    return NextResponse.json(
+      { ok: false, error: "Unable to fetch payout batches." },
+      { status: 500, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+}

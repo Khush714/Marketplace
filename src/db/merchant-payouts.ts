@@ -332,7 +332,7 @@ export async function createPayoutBatch(restaurantId: number, now = new Date()):
         cycle: loaded.window.cycle,
         periodStart: loaded.window.periodStart,
         periodEnd: loaded.window.periodEnd,
-        status: "PREVIEW",
+        status: "DRAFT",
         currency: "INR",
         grossCents: preview.totals.grossPaise,
         commissionCents: preview.totals.commissionPaise,
@@ -442,10 +442,10 @@ export async function approvePayoutBatch(
       .set({ status: "APPROVED", approvedAt: now, updatedAt: now })
       .where(and(
         eq(merchantPayoutBatches.id, batch.id),
-        eq(merchantPayoutBatches.status, "PREVIEW"),
+        eq(merchantPayoutBatches.status, "DRAFT"),
       ))
       .returning();
-    if (!approved) throw new PayoutConflictError("This payout batch is no longer in preview.");
+    if (!approved) throw new PayoutConflictError("This payout batch is no longer in draft.");
 
     await tx.insert(merchantPayoutOutbox).values({
       restaurantId,

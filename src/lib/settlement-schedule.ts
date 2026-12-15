@@ -47,9 +47,13 @@ function fromIST(value: Date): Date {
   return new Date(value.getTime() - IST_OFFSET_MS);
 }
 
+/**
+ * Start of the IST day for an "IST timestamp" (a Date whose UTC components
+ * represent the Asia/Kolkata time). Uses UTC extraction so the result is
+ * correct regardless of the system's local timezone.
+ */
 function startOfISTDay(value: Date): Date {
-  const d = new Date(value.getFullYear(), value.getMonth(), value.getDate());
-  return d;
+  return new Date(Date.UTC(value.getUTCFullYear(), value.getUTCMonth(), value.getUTCDate()));
 }
 
 /** Normalize a cycle value, rejecting unknown cycles. */
@@ -93,15 +97,19 @@ export function payoutProcessingDate(
 
   const ist = toIST(orderCompletedAt);
   const [cutoffHour, cutoffMinute] = cutoffTime.split(":").map(Number);
-  const cutoffIST = new Date(ist);
-  cutoffIST.setHours(cutoffHour, cutoffMinute, 0, 0);
+  // cutoffIST is an "IST timestamp" with UTC components = IST wall-clock time,
+  // matching the convention used by `ist` (produced by toIST).
+  const cutoffIST = new Date(
+    Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate(), cutoffHour, cutoffMinute, 0, 0),
+  );
 
   // Step 2: business date assignment by cutoff.
+  // `ist` is an "IST timestamp" — its UTC components represent Asia/Kolkata time.
   let businessDate: Date;
   if (ist.getTime() < cutoffIST.getTime()) {
     businessDate = startOfISTDay(ist);
   } else {
-    businessDate = new Date(ist.getFullYear(), ist.getMonth(), ist.getDate() + 1);
+    businessDate = new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate() + 1));
   }
 
   // Step 3: skip non-processing days.
@@ -186,4 +194,98 @@ export function validateCutoffTime(value: unknown): string {
 /** Convert an IST date back to a UTC Date at start of day. */
 export function istStartOfDayToUtc(istDate: Date): Date {
   return new Date(istDate.getFullYear(), istDate.getMonth(), istDate.getDate());
+}
+
+/**
+ * Compute the next eligible schedule boundary for a cycle change.
+ *
+ * A schedule change never rewrites historical settlements. The new cycle
+ * applies only from the first processing date under the NEW cycle that occurs
+ * at or after `now` (in Asia/Kolkata), respecting the cutoff and calendar.
+ *
+ * For DAILY: the next processing day at/after now (respecting cutoff).
+ * For T1:    the next processing day at/after now, plus 1 business day.
+ * For T2:    the next processing day at/after now, plus 2 business days.
+ * For WEEKLY: the next configured weekday at/after now.
+ *
+ * Returns a UTC Date representing the start of the boundary processing day.
+ */
+export function nextEligibleBoundary(
+  now: Date,
+  input: {
+    cycle: SettlementCycle;
+    cutoffTime?: string;
+    weeklyDay?: string;
+    processingCalendar?: ReadonlySet<string>;
+  },
+): Date {
+  const cycle = input.cycle;
+  const cutoffTime = input.cutoffTime ?? DEFAULT_CUTOFF_TIME;
+  const weeklyDay = input.weeklyDay ?? DEFAULT_WEEKLY_DAY;
+  const calendar = input.processingCalendar ?? new Set<string>();
+
+  const ist = toIST(now);
+  const [cutoffHour, cutoffMinute] = cutoffTime.split(":").map(Number);
+  // cutoffIST is an "IST timestamp" with UTC components = IST wall-clock time,
+  // matching the convention used by `ist` (produced by toIST).
+  const cutoffIST = new Date(
+    Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate(), cutoffHour, cutoffMinute, 0, 0),
+  );
+
+  // Business date at/after now, respecting cutoff.
+  // `ist` is an "IST timestamp" — its UTC components represent Asia/Kolkata time.
+  let businessDate: Date;
+  if (ist.getTime() < cutoffIST.getTime()) {
+    businessDate = startOfISTDay(ist);
+  } else {
+    businessDate = new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate() + 1));
+  }
+  businessDate = skipToProcessingDay(businessDate, calendar);
+
+  // Apply the new cycle offset to find the first boundary date.
+  let boundary: Date;
+  switch (cycle) {
+    case "DAILY":
+      boundary = businessDate;
+      break;
+    case "T1":
+      boundary = addBusinessDays(businessDate, 1, calendar);
+      break;
+    case "T2":
+      boundary = addBusinessDays(businessDate, 2, calendar);
+      break;
+    case "WEEKLY":
+      boundary = nextWeekday(businessDate, weeklyDay, calendar);
+      break;
+  }
+
+  return fromIST(boundary);
+}
+
+/**
+ * Compute the effective date for a schedule change request. The new cycle
+ * applies from the next eligible boundary, never retroactively.
+ *
+ * If the requested cycle equals the current cycle, the change is a no-op
+ * and the current effectiveFrom is returned.
+ */
+export function scheduleChangeEffectiveDate(
+  now: Date,
+  currentCycle: SettlementCycle,
+  requestedCycle: SettlementCycle,
+  input: {
+    cutoffTime?: string;
+    weeklyDay?: string;
+    processingCalendar?: ReadonlySet<string>;
+  },
+): Date {
+  if (currentCycle === requestedCycle) {
+    return new Date(now.getTime());
+  }
+  return nextEligibleBoundary(now, {
+    cycle: requestedCycle,
+    cutoffTime: input.cutoffTime,
+    weeklyDay: input.weeklyDay,
+    processingCalendar: input.processingCalendar,
+  });
 }

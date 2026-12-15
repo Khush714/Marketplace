@@ -1,66 +1,54 @@
 import "server-only";
 
-import { desc, eq, and, gte, lt, asc } from "drizzle-orm";
+import { randomBytes } from "node:crypto";
+import { desc, eq, and, gte, lt, asc, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { marketplacePayments, orders, merchantPayoutBatches, merchantPayoutBatchLines } from "@/db/schema";
-import { payoutProcessingDate, normalizeSettlementCycle } from "@/lib/settlement-schedule";
+import {
+  settlementRecords,
+  merchantPayoutBatches,
+  merchantPayoutBatchLines,
+  merchantPayoutEvents,
+  settlementLedgerEntries,
+  financialAuditEvents,
+  restaurants,
+  settlementSchedules,
+} from "@/db/schema";
+import {
+  payoutProcessingDate,
+  nextEligibleBoundary,
+  normalizeSettlementCycle,
+  type SettlementCycle,
+} from "@/lib/settlement-schedule";
 import { listProcessingCalendar } from "@/db/settlement-eligibility";
 import { getActiveSchedule } from "@/db/settlement-schedules";
 import { buildPayoutPreview, type PayoutSettlementInput } from "@/lib/payout-core";
 
 const MAX_PREVIEW_SETTLEMENTS = 5_000;
-
-/** Load settlements eligible for payout within a processing window for one restaurant. */
-async function loadEligibleSettlements(restaurantId: number, periodStart: Date, periodEnd: Date): Promise<PayoutSettlementInput[]> {
-  const rows = await db
-    .select({ payment: marketplacePayments, order: orders })
-    .from(marketplacePayments)
-    .innerJoin(orders, eq(marketplacePayments.marketplaceOrderId, orders.id))
-    .where(and(
-      eq(marketplacePayments.restaurantId, restaurantId),
-      eq(orders.restaurantId, restaurantId),
-      gte(marketplacePayments.capturedAt, periodStart),
-      lt(marketplacePayments.capturedAt, periodEnd),
-    ))
-    .orderBy(asc(marketplacePayments.capturedAt))
-    .limit(MAX_PREVIEW_SETTLEMENTS + 1);
-
-  if (rows.length > MAX_PREVIEW_SETTLEMENTS) {
-    throw new Error("This payout window exceeds the pricing limit. No batch is generated until reviewed.");
-  }
-
-  return rows.map(({ payment, order }) => {
-    const gross = Math.max(0, Math.trunc(payment.amountCents));
-    const commission = Math.max(0, Math.trunc(order.platformFeeCents));
-    const refund = Math.min(gross, Math.max(0, Math.trunc(payment.refundedAmountCents)));
-    return {
-      externalId: `payment:${payment.paymentReference}`.slice(0, 128),
-      marketplaceOrderId: order.code.slice(0, 128),
-      currency: payment.currency,
-      status: payment.status,
-      signatureVerified: payment.signatureVerified,
-      grossPaise: gross,
-      commissionPaise: commission,
-      refundPaise: refund,
-      adjustmentPaise: 0,
-      netPaise: gross - commission - refund,
-      capturedAt: payment.capturedAt,
-    };
-  });
-}
+const BATCH_REFERENCE_PREFIX = "pb_";
 
 /**
  * Generate settlement batches for all restaurants whose schedule is due for a
  * given processing date. Idempotent: re-running creates no duplicate batches.
  *
  * This is the shadow-safe entry point: it builds batches but does not move
- * money. Call with `dryRun: true` to validate without writing.
+ * money. Batches are created in DRAFT status and require approval before
+ * any transfer is initiated.
  */
 export async function generateBatchesForDate(input: {
   processingDate: Date;
   dryRun?: boolean;
-}): Promise<{ generated: number; skipped: number; batches: { restaurantId: number; reference: string | null; status: string }[] }> {
+  restaurantIds?: number[];
+}): Promise<{
+  processed: number;
+  generated: number;
+  skipped: number;
+  batches: { restaurantId: number; reference: string | null; status: string; error: string | null }[];
+}> {
   const processingDate = new Date(input.processingDate);
+  processingDate.setUTCHours(0, 0, 0, 0);
+  const dryRun = input.dryRun ?? false;
+  const restaurantIds = input.restaurantIds;
+
   const calendarRows = await listProcessingCalendar({
     region: "IN",
     processingRail: "upi_imps",
@@ -69,21 +57,88 @@ export async function generateBatchesForDate(input: {
   });
   const isProcessingDay = calendarRows.length > 0 ? calendarRows[0].isProcessingDay : true;
   if (!isProcessingDay) {
-    return { generated: 0, skipped: 0, batches: [] };
+    return { processed: 0, generated: 0, skipped: 0, batches: [] };
   }
 
-  // In a full implementation this would query all restaurants with active schedules.
-  // Here we process one restaurant at a time; the worker loops over restaurants.
-  return { generated: 0, skipped: 0, batches: [] };
+  // Load the full processing calendar for boundary computation.
+  const allCalendarRows = await listProcessingCalendar({
+    region: "IN",
+    processingRail: "upi_imps",
+  });
+  const processingCalendar = new Set(allCalendarRows.filter((row) => row.isProcessingDay).map((row) => row.date));
+
+  // Get restaurants with active schedules.
+  const schedules = await db
+    .select({
+      restaurantId: settlementSchedules.restaurantId,
+      cycle: settlementSchedules.cycle,
+      weeklyDay: settlementSchedules.weeklyDay,
+      cutoffPolicyId: settlementSchedules.cutoffPolicyId,
+    })
+    .from(settlementSchedules)
+    .where(eq(settlementSchedules.status, "active"));
+
+  const targetRestaurants = restaurantIds
+    ? schedules.filter((s) => restaurantIds.includes(s.restaurantId))
+    : schedules;
+
+  const results: { restaurantId: number; reference: string | null; status: string; error: string | null }[] = [];
+  let generated = 0;
+  let skipped = 0;
+
+  for (const schedule of targetRestaurants) {
+    try {
+      const result = await generateBatchForRestaurant({
+        restaurantId: schedule.restaurantId,
+        processingDate,
+        cycle: schedule.cycle as SettlementCycle,
+        weeklyDay: schedule.weeklyDay,
+        processingCalendar,
+        dryRun,
+      });
+
+      if (result.batch === null) {
+        skipped += 1;
+        results.push({ restaurantId: schedule.restaurantId, reference: null, status: "no_eligible_settlements", error: null });
+      } else {
+        generated += 1;
+        results.push({
+          restaurantId: schedule.restaurantId,
+          reference: result.batch.reference,
+          status: result.batch.status,
+          error: null,
+        });
+      }
+    } catch (error) {
+      results.push({
+        restaurantId: schedule.restaurantId,
+        reference: null,
+        status: "error",
+        error: error instanceof Error ? error.message : "Unknown error",
+      });
+    }
+  }
+
+  return {
+    processed: targetRestaurants.length,
+    generated,
+    skipped,
+    batches: results,
+  };
 }
 
 /**
  * Generate a payout batch for a single restaurant under its active schedule.
- * Returns the batch preview without writing (skeleton for Phase 2).
+ * Creates the batch record, batch lines, and ledger entries (available -> reserved).
+ * Idempotent: re-running with the same processing date returns the existing batch.
  */
 export async function generateBatchForRestaurant(input: {
   restaurantId: number;
   processingDate: Date;
+  cycle: SettlementCycle;
+  weeklyDay?: string;
+  processingCalendar?: ReadonlySet<string>;
+  dryRun?: boolean;
 }): Promise<{
   batch: { reference: string; netCents: number; lineCount: number; status: string } | null;
   exclusions: { settlementExternalId: string; reason: string }[];
@@ -93,28 +148,276 @@ export async function generateBatchForRestaurant(input: {
     return { batch: null, exclusions: [] };
   }
 
-  // The processing date is the target; settlements eligible are those whose
-  // payoutProcessingDate falls on this date. For simplicity we use a window
-  // of [start of processing date, start of next day).
-  const periodStart = new Date(input.processingDate);
-  periodStart.setUTCHours(0, 0, 0, 0);
-  const periodEnd = new Date(periodStart.getTime() + 86_400_000);
+  const cycle = input.cycle;
+  const weeklyDay = input.weeklyDay ?? schedule.weeklyDay ?? "FRIDAY";
+  const calendar = input.processingCalendar ?? new Set<string>();
+  const dryRun = input.dryRun ?? false;
+  const now = new Date();
 
-  const settlements = await loadEligibleSettlements(input.restaurantId, periodStart, periodEnd);
+  // Compute the idempotency key for this restaurant + cycle + processing date.
+  const idempotencyKey = `batch:${input.restaurantId}:${cycle}:${input.processingDate.toISOString().slice(0, 10)}`;
+
+  // Check for an existing batch with this idempotency key (idempotency).
+  const [existingBatch] = await db
+    .select()
+    .from(merchantPayoutBatches)
+    .where(and(
+      eq(merchantPayoutBatches.restaurantId, input.restaurantId),
+      eq(merchantPayoutBatches.idempotencyKey, idempotencyKey),
+    ))
+    .limit(1);
+
+  if (existingBatch) {
+    const existingLines = await getBatchLines(existingBatch.id);
+    return {
+      batch: {
+        reference: existingBatch.reference,
+        netCents: existingBatch.netCents,
+        lineCount: existingBatch.lineCount,
+        status: existingBatch.status,
+      },
+      exclusions: [],
+    };
+  }
+
+  // Load eligible settlement records not yet allocated to any batch.
+  const eligibleRecords = await loadUnallocatedSettlementRecords(input.restaurantId);
+
+  // Compute processing date for each record and filter to those due today.
+  const dueRecords: { record: typeof settlementRecords.$inferSelect; processingDate: Date }[] = [];
+  const exclusions: { settlementExternalId: string; reason: string }[] = [];
+
+  for (const record of eligibleRecords) {
+    if (!record.capturedAt) {
+      exclusions.push({ settlementExternalId: record.externalId, reason: "missing_capture_time" });
+      continue;
+    }
+
+    const processing = payoutProcessingDate(record.capturedAt, {
+      cycle,
+      cutoffTime: "18:00", // Default cutoff; comes from schedule config in future
+      weeklyDay,
+      processingCalendar: calendar,
+    });
+
+    // Normalize both dates to start of day for comparison.
+    const procStart = new Date(processing.getFullYear(), processing.getMonth(), processing.getDate());
+    const targetStart = new Date(input.processingDate.getFullYear(), input.processingDate.getMonth(), input.processingDate.getDate());
+
+    if (procStart.getTime() === targetStart.getTime()) {
+      dueRecords.push({ record, processingDate: processing });
+    }
+  }
+
+  if (dueRecords.length === 0) {
+    return { batch: null, exclusions };
+  }
+
+  if (dueRecords.length > MAX_PREVIEW_SETTLEMENTS) {
+    throw new Error("This payout window exceeds the pricing limit. No batch is generated until reviewed.");
+  }
+
+  // Build preview lines from settlement records.
+  const lines = dueRecords.map(({ record }) => ({
+    settlementExternalId: record.externalId,
+    marketplaceOrderId: record.marketplaceOrderId.toString(),
+    grossPaise: record.grossPaise,
+    commissionPaise: record.commissionPaise,
+    refundPaise: record.refundPaise,
+    adjustmentPaise: record.adjustmentPaise,
+    netPaise: record.netPayablePaise,
+    currency: record.currency,
+    capturedAt: record.capturedAt,
+  }));
+
+  const previewSettlements: PayoutSettlementInput[] = lines.map((line) => ({
+    externalId: line.settlementExternalId,
+    marketplaceOrderId: line.marketplaceOrderId,
+    currency: line.currency,
+    status: "PAID",
+    signatureVerified: true,
+    grossPaise: line.grossPaise,
+    commissionPaise: line.commissionPaise,
+    refundPaise: line.refundPaise,
+    adjustmentPaise: line.adjustmentPaise,
+    netPaise: line.netPaise,
+    capturedAt: line.capturedAt,
+  }));
 
   const preview = buildPayoutPreview({
-    window: { periodStart, periodEnd },
-    settlements,
+    window: {
+      periodStart: input.processingDate,
+      periodEnd: new Date(input.processingDate.getTime() + 86_400_000),
+    },
+    settlements: previewSettlements,
   });
 
   if (preview.lines.length === 0) {
     return { batch: null, exclusions: preview.exclusions };
   }
 
+  if (dryRun) {
+    return {
+      batch: {
+        reference: `pb_dryrun_${schedule.id}`,
+        netCents: preview.totals.netPaise,
+        lineCount: preview.totals.lineCount,
+        status: "DRAFT",
+      },
+      exclusions: preview.exclusions,
+    };
+  }
+
+  // Create the batch record.
+  const reference = `${BATCH_REFERENCE_PREFIX}${randomBytes(12).toString("hex")}`;
+  const periodStart = new Date(input.processingDate);
+  periodStart.setUTCHours(0, 0, 0, 0);
+  const periodEnd = new Date(periodStart.getTime() + 86_400_000);
+
+  const [batch] = await db
+    .insert(merchantPayoutBatches)
+    .values({
+      restaurantId: input.restaurantId,
+      reference,
+      idempotencyKey,
+      cycle,
+      periodStart,
+      periodEnd,
+      status: "DRAFT",
+      currency: "INR",
+      grossCents: preview.totals.grossPaise,
+      commissionCents: preview.totals.commissionPaise,
+      refundCents: preview.totals.refundPaise,
+      adjustmentCents: preview.totals.adjustmentPaise,
+      netCents: preview.totals.netPaise,
+      lineCount: preview.totals.lineCount,
+      checksum: preview.checksum,
+      scheduleId: schedule.id,
+      scheduleVersion: schedule.version,
+      targetProcessingDate: input.processingDate,
+      batchType: "scheduled",
+      createdAt: now,
+      updatedAt: now,
+    })
+    .returning();
+
+  // Insert batch lines.
+  const insertedLines = await db
+    .insert(merchantPayoutBatchLines)
+    .values(preview.lines.map((line) => ({
+      restaurantId: input.restaurantId,
+      batchId: batch.id,
+      settlementExternalId: line.settlementExternalId,
+      marketplaceOrderId: line.marketplaceOrderId,
+      grossCents: line.grossPaise,
+      commissionCents: line.commissionPaise,
+      refundCents: line.refundPaise,
+      adjustmentCents: line.adjustmentPaise,
+      netCents: line.netPaise,
+      currency: line.currency,
+      capturedAt: line.capturedAt,
+      settlementVersion: 1,
+      reservedPaise: 0,
+      allocatedPaise: 0,
+    })))
+    .returning({ id: merchantPayoutBatchLines.id });
+
+  if (insertedLines.length !== preview.lines.length) {
+    throw new Error("A settlement in this window is already allocated to another payout.");
+  }
+
+  // Ledger entries: available -> reserved for each line.
+  const totalReserved = preview.totals.netPaise;
+  await db.insert(settlementLedgerEntries).values({
+    restaurantId: input.restaurantId,
+    entryType: "batch_reserve",
+    debitAccount: "available",
+    creditAccount: "reserved",
+    amountPaise: totalReserved,
+    currency: "INR",
+    referenceType: "batch",
+    referenceId: batch.id,
+    balanceAfterPaise: null,
+    description: `Batch ${reference} reserved ${totalReservePaise(totalReserved)} paise for ${preview.totals.lineCount} settlements`,
+    idempotencyKey: `ledger:batch_reserve:${batch.id}:${now.getTime()}`,
+    createdBy: "system",
+    sourceSystem: "marketplace",
+    createdAt: now,
+  });
+
+  // Audit event.
+  await db.insert(financialAuditEvents).values({
+    restaurantId: input.restaurantId,
+    eventType: "BATCH_CREATED",
+    entityType: "payout_batch",
+    entityId: batch.id,
+    previousValues: {},
+    newValues: {
+      reference: batch.reference,
+      checksum: batch.checksum,
+      lineCount: batch.lineCount,
+      netCents: batch.netCents,
+      cycle: batch.cycle,
+      targetProcessingDate: batch.targetProcessingDate,
+    },
+    actor: "system",
+    reason: "Payout batch generated for processing date.",
+    sourceSystem: "marketplace",
+    createdAt: now,
+  });
+
+  // Batch event.
+  await db.insert(merchantPayoutEvents).values({
+    restaurantId: input.restaurantId,
+    batchId: batch.id,
+    eventType: "BATCH_CREATED",
+    detail: { reference: batch.reference, checksum: batch.checksum, lineCount: batch.lineCount },
+    createdAt: now,
+  });
+
   return {
-    batch: { reference: `pb_preview_${schedule.id}`, netCents: preview.totals.netPaise, lineCount: preview.totals.lineCount, status: "PREVIEW" },
+    batch: {
+      reference: batch.reference,
+      netCents: batch.netCents,
+      lineCount: batch.lineCount,
+      status: batch.status,
+    },
     exclusions: preview.exclusions,
   };
+}
+
+/** Helper to format paise as rupee string for descriptions. */
+function totalReservePaise(paise: number): string {
+  return `${paise}`;
+}
+
+/**
+ * Load settlement records eligible for payout that are not already allocated
+ * to any batch (preview, approved, processing, paid, failed, or cancelled).
+ */
+async function loadUnallocatedSettlementRecords(restaurantId: number): Promise<typeof settlementRecords.$inferSelect[]> {
+  // Subquery: external IDs already allocated to any non-terminal batch.
+  const allocatedSubquery = db
+    .select({ settlementExternalId: merchantPayoutBatchLines.settlementExternalId })
+    .from(merchantPayoutBatchLines)
+    .where(eq(merchantPayoutBatchLines.restaurantId, restaurantId));
+
+  const rows = await db
+    .select()
+    .from(settlementRecords)
+    .where(and(
+      eq(settlementRecords.restaurantId, restaurantId),
+      eq(settlementRecords.eligible, true),
+      sql`${settlementRecords.externalId} NOT IN (${allocatedSubquery})`,
+    ))
+    .orderBy(asc(settlementRecords.capturedAt))
+    .limit(MAX_PREVIEW_SETTLEMENTS + 1);
+
+  if (rows.length > MAX_PREVIEW_SETTLEMENTS) {
+    throw new Error("This payout window exceeds the pricing limit. No batch is generated until reviewed.");
+  }
+
+  return rows;
 }
 
 /** List batch summaries for a restaurant. */
@@ -176,3 +479,4 @@ export async function reserveBalances(
       ));
   }
 }
+

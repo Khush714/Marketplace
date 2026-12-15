@@ -3,6 +3,7 @@ import "server-only";
 import { generateBatchForRestaurant } from "@/db/settlement-batches";
 import { getActiveSchedule } from "@/db/settlement-schedules";
 import { isEnabled } from "@/lib/feature-flags";
+import type { SettlementCycle } from "@/lib/settlement-schedule";
 
 /**
  * Settlement batch generator orchestrator.
@@ -47,6 +48,8 @@ export async function generateBatchesForProcessingDate(input: {
       const result = await generateBatchForRestaurant({
         restaurantId,
         processingDate,
+        cycle: schedule.cycle as SettlementCycle,
+        weeklyDay: schedule.weeklyDay,
       });
 
       if (result.batch === null) {

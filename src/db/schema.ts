@@ -2086,3 +2086,180 @@ export const financialAuditEvents = pgTable("financial_audit_events", {
   index("financial_audit_events_restaurant_idx").on(t.restaurantId, t.createdAt),
   index("financial_audit_events_entity_idx").on(t.entityType, t.entityId, t.createdAt),
 ]);
+
+/** Restaurant Partner Agreement: one per restaurant, tracks digital execution state. */
+export const restaurantAgreements = pgTable("restaurant_agreements", {
+  id: serial("id").primaryKey(),
+  restaurantId: integer("restaurant_id").notNull().unique().references(() => restaurants.id, { onDelete: "cascade" }),
+  /** One of: unsigned, reviewed, signed, activated */
+  status: text("status").notNull().default("unsigned"),
+  /** The legal contracting person / business (not an unregistered company presented as incorporated). */
+  contractingParty: text("contracting_party").notNull(),
+  /** PAN of the contracting party for eSign identity verification. */
+  pan: text("pan").notNull(),
+  /** Aadhaar-linked mobile for eSign OTP (last 4 stored only). */
+  aadhaarMobileLast4: text("aadhaar_mobile_last4"),
+  /** GSTIN if applicable. */
+  gstin: text("gstin"),
+  /** FSSAI license number if applicable. */
+  fssaiLicense: text("fssai_license"),
+  /** Bank account for payouts. */
+  bankAccountNumber: text("bank_account_number"),
+  bankIfsc: text("bank_ifsc"),
+  /** Signed PDF stored in private storage. */
+  signedPdfUrl: text("signed_pdf_url"),
+  /** eSign provider reference (e.g. Aadhaar eSign request id). */
+  esignReference: text("esign_reference"),
+  /** Provider used: 'aadhaar_esign', 'cca_esign', 'stub'. */
+  esignProvider: text("esign_provider").notNull().default("stub"),
+  /** Audit trail: last state change actor and reason. */
+  lastActor: text("last_actor"),
+  lastReason: text("last_reason"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  signedAt: timestamp("signed_at", { withTimezone: true }),
+  activatedAt: timestamp("activated_at", { withTimezone: true }),
+}, (t) => [
+  index("restaurant_agreements_restaurant_idx").on(t.restaurantId),
+  index("restaurant_agreements_status_idx").on(t.status),
+]);
+
+/** Append-only agreement execution audit trail. */
+export const agreementEvents = pgTable("agreement_events", {
+  id: serial("id").primaryKey(),
+  agreementId: integer("agreement_id").notNull().references(() => restaurantAgreements.id, { onDelete: "cascade" }),
+  eventType: text("event_type").notNull(),
+  /** generated, reviewed, signed, activated, rejected */
+  previousStatus: text("previous_status"),
+  newStatus: text("new_status").notNull(),
+  actor: text("actor").notNull(),
+  /** eSign provider response or local action detail. */
+  providerReference: text("provider_reference"),
+  ipAddress: text("ip_address"),
+  userAgent: text("user_agent"),
+  reason: text("reason"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index("agreement_events_agreement_idx").on(t.agreementId, t.createdAt),
+  index("agreement_events_event_idx").on(t.eventType, t.createdAt),
+]);
+
+/**
+ * Settlement records: immutable, order-level settlement calculations.
+ * One row per order per calculation version. Integer paise throughout.
+ * These are the authoritative order-level amounts that feed payout batches.
+ */
+export const settlementRecords = pgTable("settlement_records", {
+  id: serial("id").primaryKey(),
+  restaurantId: integer("restaurant_id")
+    .notNull()
+    .references(() => restaurants.id, { onDelete: "cascade" }),
+  marketplaceOrderId: integer("marketplace_order_id")
+    .notNull()
+    .references(() => orders.id, { onDelete: "cascade" }),
+  externalId: text("external_id").notNull(),
+  calculationVersion: integer("calculation_version").notNull().default(1),
+  // Gross food value (credit)
+  grossPaise: integer("gross_paise").notNull().default(0),
+  // Discounts by funding responsibility
+  restaurantFundedDiscountPaise: integer("restaurant_funded_discount_paise").notNull().default(0),
+  marketplaceFundedDiscountPaise: integer("marketplace_funded_discount_paise").notNull().default(0),
+  // Deductions
+  commissionPaise: integer("commission_paise").notNull().default(0),
+  commissionGstPaise: integer("commission_gst_paise").notNull().default(0),
+  refundPaise: integer("refund_paise").notNull().default(0),
+  chargebackPaise: integer("chargeback_paise").notNull().default(0),
+  // Adjustment: positive = credit to restaurant, negative = debit
+  adjustmentPaise: integer("adjustment_paise").notNull().default(0),
+  // Net payable final settlement amount
+  netPayablePaise: integer("net_payable_paise").notNull(),
+  currency: text("currency").notNull().default("INR"),
+  eligible: boolean("eligible").notNull().default(true),
+  eligibilityReason: text("eligibility_reason"),
+  capturedAt: timestamp("captured_at", { withTimezone: true }),
+  settledAt: timestamp("settled_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex("settlement_records_restaurant_order_version_idx")
+    .on(t.restaurantId, t.marketplaceOrderId, t.calculationVersion)
+    .where(sql`${t.eligible} = true`),
+  index("settlement_records_restaurant_created_idx").on(t.restaurantId, t.createdAt),
+  index("settlement_records_external_idx").on(t.externalId),
+  index("settlement_records_eligible_idx").on(t.restaurantId, t.eligible, t.createdAt),
+]);
+
+export type SettlementRecordRow = typeof settlementRecords.$inferSelect;
+
+/**
+ * Settlement ledger entries: double-entry financial ledger.
+ * Every balance movement has a corresponding debit and credit account entry.
+ * All amounts are integer paise. Rows are immutable (append-only).
+ * Accounts: pending | available | reserved | processing | paid
+ */
+export const settlementLedgerEntries = pgTable("settlement_ledger_entries", {
+  id: serial("id").primaryKey(),
+  restaurantId: integer("restaurant_id")
+    .notNull()
+    .references(() => restaurants.id, { onDelete: "cascade" }),
+  entryType: text("entry_type").notNull(),
+  // 'order_eligible' | 'batch_reserve' | 'batch_process' | 'batch_paid' |
+  // 'refund_deduction' | 'chargeback' | 'manual_adjustment'
+  debitAccount: text("debit_account").notNull(),
+  creditAccount: text("credit_account").notNull(),
+  // 'pending' | 'available' | 'reserved' | 'processing' | 'paid'
+  amountPaise: integer("amount_paise").notNull(),
+  currency: text("currency").notNull().default("INR"),
+  referenceType: text("reference_type").notNull(),
+  // 'order' | 'batch' | 'payout' | 'adjustment' | 'refund' | 'chargeback'
+  referenceId: text("reference_id").notNull(),
+  balanceAfterPaise: integer("balance_after_paise"),
+  description: text("description"),
+  idempotencyKey: text("idempotency_key").notNull().unique(),
+  createdBy: text("created_by"),
+  sourceSystem: text("source_system").notNull().default("marketplace"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index("settlement_ledger_entries_restaurant_idx").on(t.restaurantId, t.createdAt),
+  index("settlement_ledger_entries_reference_idx").on(t.referenceType, t.referenceId),
+  index("settlement_ledger_entries_account_idx").on(t.debitAccount, t.creditAccount, t.createdAt),
+  index("settlement_ledger_entries_idempotency_idx").on(t.idempotencyKey),
+]);
+
+export type SettlementLedgerEntryRow = typeof settlementLedgerEntries.$inferSelect;
+
+/**
+ * Payout reconciliation records: authoritative reconciliation between batches,
+ * payout instructions, and provider confirmations.
+ */
+export const payoutReconciliation = pgTable("payout_reconciliation", {
+  id: serial("id").primaryKey(),
+  restaurantId: integer("restaurant_id")
+    .notNull()
+    .references(() => restaurants.id, { onDelete: "cascade" }),
+  batchId: uuid("batch_id").references(() => merchantPayoutBatches.id, { onDelete: "set null" }),
+  payoutInstructionId: integer("payout_instruction_id")
+    .references(() => marketplacePayoutInstructions.id, { onDelete: "set null" }),
+  reconciliationDate: date("reconciliation_date").notNull(),
+  expectedAmountPaise: integer("expected_amount_paise").notNull(),
+  actualAmountPaise: integer("actual_amount_paise").notNull(),
+  variancePaise: integer("variance_paise").notNull().default(0),
+  status: text("status").notNull().default("open"),
+  // 'open' | 'matched' | 'exception' | 'resolved'
+  exceptionKind: text("exception_kind"),
+  exceptionDetail: text("exception_detail"),
+  resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+  resolvedBy: text("resolved_by"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index("payout_reconciliation_restaurant_idx").on(t.restaurantId, t.createdAt),
+  index("payout_reconciliation_status_idx").on(t.status),
+  index("payout_reconciliation_batch_idx").on(t.batchId),
+  index("payout_reconciliation_instruction_idx").on(t.payoutInstructionId),
+  uniqueIndex("payout_reconciliation_batch_open_idx")
+    .on(t.batchId)
+    .where(sql`${t.status} IN ('open', 'matched', 'exception')`),
+]);
+
+export type PayoutReconciliationRow = typeof payoutReconciliation.$inferSelect;
