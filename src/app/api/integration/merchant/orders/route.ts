@@ -21,7 +21,7 @@ export async function OPTIONS(req: NextRequest) {
 }
 
 function cors(res: Response, origin: string | null): NextResponse {
-  const nextRes = res instanceof NextResponse ? res : NextResponse.json(null, { status: res.status, headers: res.headers });
+  const nextRes = res instanceof NextResponse ? res : new NextResponse(res.body, { status: res.status, statusText: res.statusText, headers: res.headers });
   return withMerchantCors(nextRes, origin);
 }
 
