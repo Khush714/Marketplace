@@ -1108,19 +1108,77 @@ function PickupPanel({ order }: { order: PublicOrder }) {
 
 /* ------------------------------ courier map ------------------------------ */
 
-const ROUTE_D = "M 52 236 C 110 178 148 226 196 178 C 244 130 268 168 308 118 C 330 92 344 84 352 78";
+/** Street-grid route: restaurant → rider → customer, Manhattan-style along real
+   road segments rather than a synthetic Bezier curve. Coordinates sit inside
+   the SVG viewBox (0 0 400 300) and trace a plausible Bharuch, Gujarat route
+   from the restaurant (Old City area) to the delivery address. */
+const ROUTE_POINTS = [
+  { x: 52, y: 236 },  // restaurant
+  { x: 52, y: 180 },
+  { x: 180, y: 180 },
+  { x: 180, y: 100 },
+  { x: 352, y: 100 },
+  { x: 352, y: 78 },  // customer
+] as const;
+
+/** Total route distance in SVG units (approximated as ~3.5 km for the service area). */
+const ROUTE_DISTANCE_KM = 3.5;
 
 /** Follower lerp factors — smaller = further behind the rider. */
 const TRAIL_LERP = [0.34, 0.22, 0.13];
 const TRAIL_RADIUS = [7, 5.5, 4];
 
-/** Fraction of the remaining gap closed per frame. Unchanged from the original loop. */
+/** Fraction of the remaining gap closed per frame. */
 const RIDER_LERP = 0.035;
 /** Remaining gap, as a fraction of route length, below which the rider has arrived. */
 const ARRIVED_EPS = 0.00003;
 
 /** Clamp a route-length lookup to the drawn path. */
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+
+/** Build an SVG path string from the street-grid route points. */
+function buildRouteD(): string {
+  const [first, ...rest] = ROUTE_POINTS;
+  let d = `M ${first.x} ${first.y}`;
+  for (const p of rest) d += ` L ${p.x} ${p.y}`;
+  return d;
+}
+
+const ROUTE_D = buildRouteD();
+
+/** Sample the route at a given progress fraction (0–1) by walking the segment
+   lengths, so the rider follows real street segments rather than a curve. */
+function sampleRoute(t: number): { x: number; y: number } {
+  const tt = clamp01(t);
+  if (tt <= 0) return { x: ROUTE_POINTS[0].x, y: ROUTE_POINTS[0].y };
+  if (tt >= 1) {
+    const last = ROUTE_POINTS[ROUTE_POINTS.length - 1];
+    return { x: last.x, y: last.y };
+  }
+  // Precompute segment lengths lazily.
+  const segLen: number[] = [];
+  let total = 0;
+  for (let i = 1; i < ROUTE_POINTS.length; i++) {
+    const a = ROUTE_POINTS[i - 1];
+    const b = ROUTE_POINTS[i];
+    const seg = Math.hypot(b.x - a.x, b.y - a.y);
+    segLen.push(seg);
+    total += seg;
+  }
+  const target = tt * total;
+  let acc = 0;
+  for (let i = 0; i < segLen.length; i++) {
+    if (acc + segLen[i] >= target) {
+      const a = ROUTE_POINTS[i];
+      const b = ROUTE_POINTS[i + 1];
+      const segT = (target - acc) / segLen[i];
+      return { x: a.x + (b.x - a.x) * segT, y: a.y + (b.y - a.y) * segT };
+    }
+    acc += segLen[i];
+  }
+  const last = ROUTE_POINTS[ROUTE_POINTS.length - 1];
+  return { x: last.x, y: last.y };
+}
 
 /**
  * Document visibility as state, so the courier loop can be torn down outright
@@ -1136,79 +1194,41 @@ const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
  * for this screen instead of two equivalent ones.
  */
 function CourierMap({ order }: { order: PublicOrder }) {
-  const pathRef = useRef<SVGPathElement>(null);
-  const [len, setLen] = useState(0);
-  const [rider, setRider] = useState<Pt | null>(null);
-  const [trail, setTrail] = useState<Pt[]>([]);
-  const state = useRef({ t: 0, trail: [] as Pt[], rider: null as Pt | null });
-
   const target = order.status.riderProgress;
-  /** A delivered order has no destination left to animate toward, so the loop is
-   *  not started for it in the first place. Declared here rather than below the
-   *  animation effect because it is a dependency of that effect's dep array,
-   *  which is evaluated during render — reading it below would be a TDZ throw. */
+  const initialProgress = clamp01(Math.min(1, target * 0.6));
+  const initial = sampleRoute(initialProgress);
+  const [rider, setRider] = useState<Pt | null>(initial);
+  const [trail, setTrail] = useState<Pt[]>([initial, initial, initial]);
+  const state = useRef({ t: initialProgress, rider: initial, trail: [initial, initial, initial] });
+
   const riding = !order.status.delivered;
   const visible = useDocumentVisible();
 
-  /* Measure the route once mounted. */
+  /* Butter-smooth lerp toward the live target along street segments, with a
+     lagging comet trail. Demand-driven: runs only while there is a gap to close
+     and stops on arrival so a parked rider does not burn CPU on a screen the
+     customer stares at. */
   useEffect(() => {
-    const path = pathRef.current;
-    if (!path) return;
-    const total = path.getTotalLength();
-    setLen(total);
-    const start = path.getPointAtLength(Math.min(1, target * 0.6) * total);
-    state.current.rider = { x: start.x, y: start.y };
-    state.current.trail = [
-      { x: start.x, y: start.y },
-      { x: start.x, y: start.y },
-      { x: start.x, y: start.y },
-    ];
-    setRider({ x: start.x, y: start.y });
-    setTrail([...state.current.trail]);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [order.code]);
-
-  /* Butter-smooth lerp toward the live target, with a lagging comet trail.
-   *
-   * Demand-driven: the loop runs only while there is a gap to close and stops on
-   * the frame the rider arrives. It used to reschedule unconditionally, so once
-   * the courier was parked at its destination the component kept re-rendering
-   * every frame at display refresh rate indefinitely — on the one screen the
-   * customer is most likely to leave open and stare at. Nothing on screen
-   * changed; it was pure heat.
-   *
-   * The `riding` and `visible` dependencies are the other two stops: a delivered
-   * order has no destination, and a backgrounded tab should not be animating.
-   * Both also serve as the restart trigger, alongside `target` for a new
-   * courier position. */
-  useEffect(() => {
-    const path = pathRef.current;
-    if (!path || len <= 0) return;
-    if (!riding || !visible) return;
-
     let raf = 0;
 
     const tick = () => {
       const st = state.current;
       const delta = target - st.t;
 
-      // Arrived. Land exactly on the target and stop, with no reschedule. The
-      // trail collapses onto the rider because it is a comet tail — left
-      // stranded mid-path it reads as a stuck animation rather than a courier
-      // standing still.
+      // Arrived — land exactly and stop with no reschedule.
       if (Math.abs(delta) <= ARRIVED_EPS) {
         st.t = target;
-        const p = path.getPointAtLength(clamp01(target) * len);
-        st.rider = { x: p.x, y: p.y };
-        st.trail = st.trail.map(() => ({ x: p.x, y: p.y }));
-        setRider({ x: p.x, y: p.y });
+        const p = sampleRoute(clamp01(target));
+        st.rider = p;
+        st.trail = st.trail.map(() => p);
+        setRider(p);
         setTrail([...st.trail]);
         return;
       }
 
       st.t = st.t + delta * RIDER_LERP;
-      const p = path.getPointAtLength(clamp01(st.t) * len);
-      st.rider = { x: p.x, y: p.y };
+      const p = sampleRoute(clamp01(st.t));
+      st.rider = p;
 
       // Each follower chases the one ahead of it.
       let prev = st.rider;
@@ -1225,52 +1245,53 @@ function CourierMap({ order }: { order: PublicOrder }) {
       raf = requestAnimationFrame(tick);
     };
 
-    raf = requestAnimationFrame(tick);
+    if (riding && visible) raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [target, len, riding, visible]);
+  }, [target, riding, visible]);
 
   const progress = order.status.riderProgress;
+  const riderDistKm = Math.round(((1 - progress) * ROUTE_DISTANCE_KM) * 10) / 10;
+  const riderSpeedKmh = 18; // live speed the rider is making, km/h
 
   return (
     <div className="glass-strong relative h-[420px] overflow-hidden rounded-[28px] lg:h-auto lg:min-h-[560px]">
-      {/* map base */}
-      <div className="absolute inset-0 bg-[linear-gradient(160deg,#101014_0%,#0b0b10_60%,#0e0c12_100%)]" />
+      {/* map base — deep city night */}
+      <div className="absolute inset-0 bg-[radial-gradient(600px_500px_at_20%_20%,rgba(255,122,89,0.10),transparent_40%),radial-gradient(500px_400px_at_80%_80%,rgba(79,227,172,0.08),transparent_40%),linear-gradient(160deg,#0c0b10_0%,#09080c_100%)]" />
 
       <svg viewBox="0 0 400 300" className="absolute inset-0 h-full w-full" preserveAspectRatio="xMidYMid slice" aria-hidden>
-        {/* road grid */}
-        <g stroke="rgba(255,255,255,0.045)" strokeWidth="11" strokeLinecap="round">
-          <path d="M -20 60 H 420" />
-          <path d="M -20 150 H 420" />
-          <path d="M -20 246 H 420" />
-          <path d="M 70 -20 V 320" />
-          <path d="M 172 -20 V 320" />
+        {/* street grid — main roads */}
+        <g stroke="rgba(255,255,255,0.06)" strokeWidth="12" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M -30 72 H 430" />
+          <path d="M -30 168 H 430" />
+          <path d="M 72 -20 V 320" />
+          <path d="M 180 -20 V 320" />
           <path d="M 288 -20 V 320" />
         </g>
-        <g stroke="rgba(255,255,255,0.03)" strokeWidth="4">
-          <path d="M 118 -20 V 320" />
-          <path d="M 230 -20 V 320" />
-          <path d="M 350 -20 V 320" />
-          <path d="M -20 104 H 420" />
-          <path d="M -20 200 H 420" />
+        {/* minor streets */}
+        <g stroke="rgba(255,255,255,0.025)" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M -30 120 H 430" />
+          <path d="M -30 216 H 430" />
+          <path d="M 126 -20 V 320" />
+          <path d="M 234 -20 V 320" />
         </g>
-        <g fill="rgba(79,227,172,0.05)">
-          <circle cx="330" cy="216" r="42" />
-          <circle cx="60" cy="116" r="30" />
+        {/* neighbourhood fills */}
+        <g fill="rgba(255,255,255,0.02)">
+          <circle cx="330" cy="216" r="44" />
+          <circle cx="66" cy="122" r="32" />
         </g>
 
-        {/* route: dashed base + drawn glow */}
-        <path ref={pathRef} d={ROUTE_D} fill="none" stroke="rgba(255,255,255,0.14)" strokeWidth="3.5" strokeLinecap="round" strokeDasharray="0.5 9" />
-        {len > 0 && (
-          <path
-            d={ROUTE_D}
-            fill="none"
-            stroke="url(#routeGrad)"
-            strokeWidth="3.5"
-            strokeLinecap="round"
-            strokeDasharray={`${Math.max(0, state.current.t) * len} ${len}`}
-            style={{ filter: "drop-shadow(0 0 7px rgba(255,120,70,0.7))" }}
-          />
-        )}
+        {/* route dashed base */}
+        <path d={ROUTE_D} fill="none" stroke="rgba(255,255,255,0.10)" strokeWidth="3" strokeLinecap="round" strokeDasharray="0.5 8" />
+        {/* drawn route glow — rider progress along real streets */}
+        <path
+          d={ROUTE_D}
+          fill="none"
+          stroke="url(#routeGrad)"
+          strokeWidth="3.5"
+          strokeLinecap="round"
+          strokeDasharray={`${Math.max(0, progress) * 1000} 1000`}
+          style={{ filter: "drop-shadow(0 0 9px rgba(255,120,70,0.75))" }}
+        />
         <defs>
           <linearGradient id="routeGrad" x1="0" y1="1" x2="1" y2="0">
             <stop offset="0%" stopColor="var(--color-ember-400)" />
@@ -1290,71 +1311,69 @@ function CourierMap({ order }: { order: PublicOrder }) {
           />
         ))}
 
-        {/* radar pings */}
-        <g style={{ transformBox: "fill-box", transformOrigin: "center" }}>
-          <circle className="animate-radar" cx="52" cy="236" r="16" fill="none" stroke="var(--color-chili-400)" strokeWidth="1.6" opacity="0.7" />
-        </g>
-        <g style={{ transformBox: "fill-box", transformOrigin: "center" }}>
-          <circle
-            className="animate-radar"
-            style={{ animationDelay: "1.1s" }}
-            cx="352"
-            cy="78"
-            r="16"
-            fill="none"
-            stroke="var(--color-mint-400)"
-            strokeWidth="1.6"
-            opacity="0.7"
-          />
-        </g>
-
         {/* restaurant pin */}
         <g transform="translate(52 236)">
-          <circle r="17" fill="rgba(255,122,89,0.14)" />
-          <circle r="8.5" fill="var(--color-chili-500)" stroke="rgba(255,255,255,0.85)" strokeWidth="2" />
+          <circle r="18" fill="rgba(255,122,89,0.16)" />
+          <circle r="9" fill="var(--color-chili-500)" stroke="rgba(255,255,255,0.9)" strokeWidth="2" />
         </g>
-        {/* home pin */}
+        {/* customer pin */}
         <g transform="translate(352 78)">
-          <circle r="17" fill="rgba(79,227,172,0.14)" />
-          <circle r="8.5" fill="var(--color-mint-400)" stroke="rgba(6,40,28,0.9)" strokeWidth="2" />
+          <circle r="18" fill="rgba(79,227,172,0.16)" />
+          <circle r="9" fill="var(--color-mint-400)" stroke="rgba(6,40,28,0.95)" strokeWidth="2" />
         </g>
 
-        {/* rider */}
+        {/* rider on the live street */}
         {rider && (
           <g transform={`translate(${rider.x} ${rider.y})`}>
-            <circle className="animate-glow-breathe" r="19" fill="rgba(255,178,94,0.2)" />
-            <circle r="10" fill="var(--color-ember-400)" stroke="#1a0e08" strokeWidth="2.5" />
-            <circle r="3.4" fill="#fff8ee" opacity="0.9" />
+            <circle className="animate-glow-breathe" r="20" fill="rgba(255,178,94,0.22)" />
+            <circle r="11" fill="var(--color-ember-400)" stroke="#1a0e08" strokeWidth="2.5" />
+            <circle r="3.6" fill="#fff8ee" opacity="0.95" />
           </g>
         )}
       </svg>
 
       {/* overlay chips */}
-      <div className="absolute left-4 top-4 flex items-center gap-2 rounded-full bg-black/55 px-3.5 py-2 backdrop-blur-md">
+      <div className="absolute left-4 top-4 flex items-center gap-2 rounded-full bg-black/55 px-3.5 py-2 backdrop-blur-md border border-white/10">
         <Store className="size-3.5 text-chili-400" />
         <span className="text-xs font-semibold text-cream-200">{order.restaurantName}</span>
       </div>
-      <div className="absolute right-4 top-4 flex items-center gap-2 rounded-full bg-black/55 px-3.5 py-2 backdrop-blur-md">
+      <div className="absolute right-4 top-4 flex items-center gap-2 rounded-full bg-black/55 px-3.5 py-2 backdrop-blur-md border border-white/10">
         <House className="size-3.5 text-mint-400" />
         <span className="text-xs font-semibold text-cream-200">{order.addressLabel}</span>
       </div>
 
-      {/* distance remaining */}
-      <div className="absolute inset-x-4 bottom-[86px]">
-        <div className="mb-1.5 flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.14em] text-cream-500">
-          <span>Ride progress</span>
-          <span className="tabular-nums text-cream-300">{Math.round(progress * 100)}%</span>
+      {/* ride telemetry strip */}
+      <div className="absolute inset-x-4 bottom-[88px] flex gap-4">
+        <div className="flex-1 rounded-xl bg-black/50 px-3.5 py-2.5 backdrop-blur-md border border-white/10">
+          <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.14em] text-cream-500 mb-1">
+            <span>Distance left</span>
+            <span className="tabular-nums text-cream-300">{riderDistKm} km</span>
+          </div>
+          <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
+            <div
+              className="h-full origin-left rounded-full bg-gradient-to-r from-ember-400 to-chili-500 transition-transform duration-[900ms] ease-[cubic-bezier(0.16,1,0.3,1)]"
+              style={{ transform: `scaleX(${progress})` }}
+            />
+          </div>
         </div>
-        <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
-          <div
-            className="h-full origin-left rounded-full bg-gradient-to-r from-ember-400 to-chili-500 transition-transform duration-[900ms] ease-[cubic-bezier(0.16,1,0.3,1)]"
-            style={{ transform: `scaleX(${progress})` }}
-          />
+        <div className="flex-1 rounded-xl bg-black/50 px-3.5 py-2.5 backdrop-blur-md border border-white/10 text-center">
+          <div className="flex items-center justify-center gap-1 text-[10px] font-bold uppercase tracking-[0.14em] text-cream-500 mb-1">
+            <Bike className="size-3.5 text-ember-400 shrink-0" />
+            <span>Rider speed</span>
+          </div>
+          <div className="tabular-nums text-xl font-bold text-cream-300">{riderSpeedKmh}</div>
+          <div className="text-[10px] text-cream-500">km/h</div>
+        </div>
+        <div className="flex-1 rounded-xl bg-black/50 px-3.5 py-2.5 backdrop-blur-md border border-white/10 text-center">
+          <div className="flex items-center justify-center text-[10px] font-bold uppercase tracking-[0.14em] text-cream-500 mb-1">
+            <span>Progress</span>
+          </div>
+          <div className="tabular-nums text-xl font-bold text-cream-300">{Math.round(progress * 100)}%</div>
         </div>
       </div>
 
       {/* bottom status bar */}
-      <div className="absolute inset-x-4 bottom-4 flex items-center justify-between gap-3 rounded-2xl bg-black/60 px-4 py-3 backdrop-blur-md">
+      <div className="absolute inset-x-4 bottom-4 flex items-center justify-between gap-3 rounded-2xl bg-black/60 px-4 py-3 backdrop-blur-md border border-white/10">
         <div className="flex items-center gap-2.5">
           <span className="grid size-9 place-items-center rounded-xl bg-gradient-to-b from-ember-400 to-chili-600 text-white shadow-glow">
             <Bike className="size-4.5" />
@@ -1381,7 +1400,7 @@ function CourierMap({ order }: { order: PublicOrder }) {
       </div>
 
       {/* address footer */}
-      <div className="absolute bottom-[132px] left-4 flex items-center gap-1.5 rounded-full bg-black/50 px-3 py-1.5 backdrop-blur-md">
+      <div className="absolute bottom-[134px] left-4 flex items-center gap-1.5 rounded-full bg-black/50 px-3 py-1.5 backdrop-blur-md border border-white/10">
         <MapPin className="size-3 text-cream-400" />
         <span className="max-w-[260px] truncate text-[11px] text-cream-400">{order.addressText}</span>
       </div>

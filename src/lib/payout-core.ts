@@ -130,38 +130,56 @@ export function payoutCycleWindow(cycle: PayoutCycle, now = new Date()): PayoutW
   };
 }
 
+export type PayoutSourceType = "ONLINE_PAYMENT" | "COD_CASH_HANDOVER";
+
 export type PayoutSettlementInput = {
   externalId: string;
   marketplaceOrderId: string;
+  sourceType: PayoutSourceType;
   currency: string;
   status: string;
   signatureVerified: boolean;
   grossPaise: number;
+  restaurantFundedDiscountPaise: number;
+  marketplaceFundedDiscountPaise: number;
   commissionPaise: number;
+  commissionGstPaise: number;
   refundPaise: number;
+  chargebackPaise: number;
   adjustmentPaise: number;
   netPaise: number;
+  eligibleAt: Date | null;
   capturedAt: Date | null;
 };
 
 export type PayoutPreviewLine = {
   settlementExternalId: string;
   marketplaceOrderId: string;
+  sourceType: PayoutSourceType;
   grossPaise: number;
+  restaurantFundedDiscountPaise: number;
+  marketplaceFundedDiscountPaise: number;
   commissionPaise: number;
+  commissionGstPaise: number;
   refundPaise: number;
+  chargebackPaise: number;
   adjustmentPaise: number;
   netPaise: number;
   currency: string;
-  capturedAt: Date;
+  eligibleAt: Date;
+  capturedAt: Date | null;
 };
 
 export type PayoutExclusion = { settlementExternalId: string; reason: string };
 
 export type PayoutTotals = {
   grossPaise: number;
+  restaurantFundedDiscountPaise: number;
+  marketplaceFundedDiscountPaise: number;
   commissionPaise: number;
+  commissionGstPaise: number;
   refundPaise: number;
+  chargebackPaise: number;
   adjustmentPaise: number;
   netPaise: number;
   lineCount: number;
@@ -180,10 +198,26 @@ function isSafePaise(value: number): boolean {
   return Number.isSafeInteger(value) && value >= 0 && value <= 2_147_483_647;
 }
 
-/** Deterministic fingerprint of exactly which settlements the batch would pay. */
-export function payoutChecksum(lines: readonly Pick<PayoutPreviewLine, "settlementExternalId" | "netPaise">[]): string {
+/** Deterministic fingerprint of the complete source and financial snapshot. */
+export function payoutChecksum(lines: readonly PayoutPreviewLine[]): string {
   const fingerprint = lines
-    .map((line) => `${line.settlementExternalId}:${line.netPaise}`)
+    .map((line) => [
+      line.settlementExternalId,
+      line.marketplaceOrderId,
+      line.sourceType,
+      line.eligibleAt.toISOString(),
+      line.capturedAt?.toISOString() ?? "",
+      line.currency,
+      line.grossPaise,
+      line.restaurantFundedDiscountPaise,
+      line.marketplaceFundedDiscountPaise,
+      line.commissionPaise,
+      line.commissionGstPaise,
+      line.refundPaise,
+      line.chargebackPaise,
+      line.adjustmentPaise,
+      line.netPaise,
+    ].join(":"))
     .sort()
     .join("|");
   return createHash("sha256").update(fingerprint).digest("hex").slice(0, 32);
@@ -198,58 +232,114 @@ export function buildPayoutPreview(input: {
   if (!(periodStart.getTime() < periodEnd.getTime())) {
     throw new PayoutInputError("Payout period is invalid.");
   }
+
   const allocated = input.alreadyAllocated ?? new Set<string>();
   const lines: PayoutPreviewLine[] = [];
   const exclusions: PayoutExclusion[] = [];
   const totals: PayoutTotals = {
     grossPaise: 0,
+    restaurantFundedDiscountPaise: 0,
+    marketplaceFundedDiscountPaise: 0,
     commissionPaise: 0,
+    commissionGstPaise: 0,
     refundPaise: 0,
+    chargebackPaise: 0,
     adjustmentPaise: 0,
     netPaise: 0,
     lineCount: 0,
   };
 
   for (const settlement of input.settlements) {
-    const id = settlement.externalId.slice(0, 128);
+    const id = typeof settlement.externalId === "string"
+      ? settlement.externalId.slice(0, 128)
+      : "";
     const exclude = (reason: string) => exclusions.push({ settlementExternalId: id, reason });
 
+    if (!id || !settlement.marketplaceOrderId) { exclude("invalid_reference"); continue; }
     if (allocated.has(id)) { exclude("already_allocated"); continue; }
-    if (!PAID_STATUSES.has(settlement.status)) { exclude("not_paid"); continue; }
-    if (!settlement.signatureVerified) { exclude("unverified"); continue; }
     if (settlement.currency.trim().toUpperCase() !== "INR") { exclude("wrong_currency"); continue; }
-    if (!settlement.capturedAt) { exclude("missing_capture_time"); continue; }
-    if (settlement.capturedAt < periodStart || settlement.capturedAt >= periodEnd) {
-      exclude("outside_period");
-      continue;
+    if (!(settlement.eligibleAt instanceof Date) || !Number.isFinite(settlement.eligibleAt.getTime())) {
+      exclude("missing_eligibility_time"); continue;
     }
-    if (![settlement.grossPaise, settlement.commissionPaise, settlement.refundPaise, settlement.adjustmentPaise, settlement.netPaise].every(isSafePaise)) {
-      exclude("invalid_amount");
-      continue;
+    if (settlement.eligibleAt < periodStart || settlement.eligibleAt >= periodEnd) {
+      exclude("outside_period"); continue;
     }
-    if (settlement.grossPaise - settlement.commissionPaise - settlement.refundPaise + settlement.adjustmentPaise !== settlement.netPaise) {
-      exclude("amount_mismatch");
-      continue;
+
+    if (settlement.sourceType === "ONLINE_PAYMENT") {
+      if (!PAID_STATUSES.has(settlement.status)) { exclude("not_paid"); continue; }
+      if (!settlement.signatureVerified) { exclude("unverified"); continue; }
+      if (!(settlement.capturedAt instanceof Date) || !Number.isFinite(settlement.capturedAt.getTime())) {
+        exclude("missing_capture_time"); continue;
+      }
+    } else if (settlement.sourceType === "COD_CASH_HANDOVER") {
+      if (settlement.status !== "COD_CASH_RECEIVED") { exclude("cod_handover_not_confirmed"); continue; }
+      if (settlement.signatureVerified || settlement.capturedAt !== null) {
+        exclude("invalid_cod_payment_state"); continue;
+      }
+    } else {
+      exclude("unsupported_source"); continue;
+    }
+
+    const amounts = [
+      settlement.grossPaise,
+      settlement.restaurantFundedDiscountPaise,
+      settlement.marketplaceFundedDiscountPaise,
+      settlement.commissionPaise,
+      settlement.commissionGstPaise,
+      settlement.refundPaise,
+      settlement.chargebackPaise,
+      settlement.adjustmentPaise,
+      settlement.netPaise,
+    ];
+    if (!amounts.every(isSafePaise)) { exclude("invalid_amount"); continue; }
+
+    const expectedNet =
+      settlement.grossPaise -
+      settlement.restaurantFundedDiscountPaise -
+      settlement.marketplaceFundedDiscountPaise -
+      settlement.commissionPaise -
+      settlement.commissionGstPaise -
+      settlement.refundPaise -
+      settlement.chargebackPaise +
+      settlement.adjustmentPaise;
+
+    if (!Number.isSafeInteger(expectedNet) || expectedNet !== settlement.netPaise) {
+      exclude("amount_mismatch"); continue;
     }
     if (settlement.netPaise <= 0) { exclude("non_positive_net"); continue; }
 
     const line: PayoutPreviewLine = {
       settlementExternalId: id,
       marketplaceOrderId: settlement.marketplaceOrderId.slice(0, 128),
+      sourceType: settlement.sourceType,
       grossPaise: settlement.grossPaise,
+      restaurantFundedDiscountPaise: settlement.restaurantFundedDiscountPaise,
+      marketplaceFundedDiscountPaise: settlement.marketplaceFundedDiscountPaise,
       commissionPaise: settlement.commissionPaise,
+      commissionGstPaise: settlement.commissionGstPaise,
       refundPaise: settlement.refundPaise,
+      chargebackPaise: settlement.chargebackPaise,
       adjustmentPaise: settlement.adjustmentPaise,
       netPaise: settlement.netPaise,
       currency: "INR",
+      eligibleAt: settlement.eligibleAt,
       capturedAt: settlement.capturedAt,
     };
     lines.push(line);
-    totals.grossPaise += line.grossPaise;
-    totals.commissionPaise += line.commissionPaise;
-    totals.refundPaise += line.refundPaise;
-    totals.adjustmentPaise += line.adjustmentPaise;
-    totals.netPaise += line.netPaise;
+
+    for (const key of [
+      "grossPaise",
+      "restaurantFundedDiscountPaise",
+      "marketplaceFundedDiscountPaise",
+      "commissionPaise",
+      "commissionGstPaise",
+      "refundPaise",
+      "chargebackPaise",
+      "adjustmentPaise",
+      "netPaise",
+    ] as const) {
+      totals[key] += line[key];
+    }
     totals.lineCount += 1;
   }
 

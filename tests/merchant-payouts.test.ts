@@ -19,18 +19,27 @@ import { emptyMerchantPayoutFeed, toMerchantPayoutBatch } from "../src/lib/merch
 const PERIOD = { periodStart: new Date("2026-11-09T00:00:00.000Z"), periodEnd: new Date("2026-11-16T00:00:00.000Z") };
 
 function settlement(overrides: Partial<PayoutSettlementInput> = {}): PayoutSettlementInput {
+  const defaultCapturedAt = new Date("2026-11-12T10:00:00.000Z");
+  const capturedAt = overrides.capturedAt === undefined ? defaultCapturedAt : overrides.capturedAt;
+
   return {
     externalId: "payment:pay_1",
     marketplaceOrderId: "CRV-5KKQH",
+    sourceType: "ONLINE_PAYMENT",
     currency: "INR",
     status: "PAID",
     signatureVerified: true,
     grossPaise: 50_000,
+    restaurantFundedDiscountPaise: 0,
+    marketplaceFundedDiscountPaise: 0,
     commissionPaise: 1_500,
+    commissionGstPaise: 0,
     refundPaise: 0,
+    chargebackPaise: 0,
     adjustmentPaise: 0,
     netPaise: 48_500,
-    capturedAt: new Date("2026-11-12T10:00:00.000Z"),
+    eligibleAt: overrides.eligibleAt ?? capturedAt,
+    capturedAt,
     ...overrides,
   };
 }
@@ -127,7 +136,7 @@ test("checksum changes with the exact settlement set and is order independent", 
   const forward = buildPayoutPreview({ window: PERIOD, settlements: [first, second] });
   const reverse = buildPayoutPreview({ window: PERIOD, settlements: [second, first] });
   assert.equal(forward.checksum, reverse.checksum);
-  assert.notEqual(forward.checksum, payoutChecksum([{ settlementExternalId: "a", netPaise: 48_500 }]));
+  assert.notEqual(forward.checksum, payoutChecksum([{ ...forward.lines[0], netPaise: 48_499 }]));
 });
 
 test("batch transitions do not allow a draft or cancelled batch to move money", () => {

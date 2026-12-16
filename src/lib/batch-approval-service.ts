@@ -1,10 +1,11 @@
 import "server-only";
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import {
   merchantPayoutBatches,
   merchantPayoutBatchLines,
+  settlementRecords,
   marketplacePayoutInstructions,
   merchantPayoutOutbox,
   merchantPayoutEvents,
@@ -18,6 +19,7 @@ import {
   isPaidBatchStatus,
   normalizePayoutBatchStatus,
   type PayoutBatchStatus,
+  type PayoutSourceType,
 } from "@/lib/payout-core";
 import { dispatchPayout, initiatePayoutTransfer } from "@/lib/payout-dispatcher";
 
@@ -89,30 +91,112 @@ export async function approveBatch(input: {
 
     assertPayoutBatchTransition(currentStatus, "APPROVED");
 
-    // Revalidate checksum against current settlement data.
+    // Revalidate every batch line against its current authoritative source record.
     const lines = await tx
       .select()
       .from(merchantPayoutBatchLines)
       .where(eq(merchantPayoutBatchLines.batchId, input.batchId));
+
+    if (lines.length === 0 || lines.length !== batch.lineCount) {
+      throw new Error("Batch line count does not match its stored snapshot.");
+    }
+
+    const externalIds = lines.map((line) => line.settlementExternalId);
+    if (new Set(externalIds).size !== externalIds.length) {
+      throw new Error("Batch contains duplicate settlement references.");
+    }
+
+    const sourceRecords = await tx
+      .select()
+      .from(settlementRecords)
+      .where(and(
+        eq(settlementRecords.restaurantId, input.restaurantId),
+        eq(settlementRecords.eligible, true),
+        inArray(settlementRecords.externalId, externalIds),
+      ));
+
+    if (sourceRecords.length !== lines.length) {
+      throw new Error("One or more authoritative settlement records are missing or ineligible.");
+    }
+
+    const recordsByExternalId = new Map(
+      sourceRecords.map((record) => [record.externalId, record]),
+    );
+
+    const sameDate = (left: Date | null, right: Date | null) =>
+      left?.getTime() === right?.getTime();
+
+    const previewSettlements = lines.map((line) => {
+      const record = recordsByExternalId.get(line.settlementExternalId);
+      if (!record || record.restaurantId !== input.restaurantId) {
+        throw new Error("Batch line does not match an eligible restaurant settlement.");
+      }
+
+      if (
+        line.sourceType !== record.sourceType ||
+        line.marketplaceOrderId !== record.marketplaceOrderId.toString() ||
+        line.grossCents !== record.grossPaise ||
+        line.restaurantFundedDiscountCents !== record.restaurantFundedDiscountPaise ||
+        line.marketplaceFundedDiscountCents !== record.marketplaceFundedDiscountPaise ||
+        line.commissionCents !== record.commissionPaise ||
+        line.commissionGstCents !== record.commissionGstPaise ||
+        line.refundCents !== record.refundPaise ||
+        line.chargebackCents !== record.chargebackPaise ||
+        line.adjustmentCents !== record.adjustmentPaise ||
+        line.netCents !== record.netPayablePaise ||
+        line.currency !== record.currency ||
+        !sameDate(line.eligibleAt, record.eligibleAt) ||
+        !sameDate(line.capturedAt, record.capturedAt)
+      ) {
+        throw new Error("Authoritative settlement data changed after this batch was created.");
+      }
+
+      if (record.sourceType !== "ONLINE_PAYMENT" && record.sourceType !== "COD_CASH_HANDOVER") {
+        throw new Error("Unsupported settlement source type.");
+      }
+      if (!record.eligibleAt) {
+        throw new Error("Settlement record has no eligibility timestamp.");
+      }
+      if (
+        record.sourceType === "ONLINE_PAYMENT" &&
+        !record.capturedAt
+      ) {
+        throw new Error("Online settlement is missing its provider capture timestamp.");
+      }
+      if (
+        record.sourceType === "COD_CASH_HANDOVER" &&
+        record.capturedAt !== null
+      ) {
+        throw new Error("COD handover settlement must not have a provider capture timestamp.");
+      }
+
+      return {
+        externalId: record.externalId,
+        marketplaceOrderId: record.marketplaceOrderId.toString(),
+        sourceType: record.sourceType as PayoutSourceType,
+        currency: record.currency,
+        status: record.sourceType === "COD_CASH_HANDOVER" ? "COD_CASH_RECEIVED" : "PAID",
+        signatureVerified: record.sourceType === "ONLINE_PAYMENT",
+        grossPaise: record.grossPaise,
+        restaurantFundedDiscountPaise: record.restaurantFundedDiscountPaise,
+        marketplaceFundedDiscountPaise: record.marketplaceFundedDiscountPaise,
+        commissionPaise: record.commissionPaise,
+        commissionGstPaise: record.commissionGstPaise,
+        refundPaise: record.refundPaise,
+        chargebackPaise: record.chargebackPaise,
+        adjustmentPaise: record.adjustmentPaise,
+        netPaise: record.netPayablePaise,
+        eligibleAt: record.eligibleAt,
+        capturedAt: record.capturedAt,
+      };
+    });
 
     const preview = buildPayoutPreview({
       window: {
         periodStart: batch.periodStart,
         periodEnd: batch.periodEnd,
       },
-      settlements: lines.map((line) => ({
-        externalId: line.settlementExternalId,
-        marketplaceOrderId: line.marketplaceOrderId,
-        currency: line.currency,
-        status: "PAID",
-        signatureVerified: true,
-        grossPaise: line.grossCents,
-        commissionPaise: line.commissionCents,
-        refundPaise: line.refundCents,
-        adjustmentPaise: line.adjustmentCents,
-        netPaise: line.netCents,
-        capturedAt: line.capturedAt,
-      })),
+      settlements: previewSettlements,
     });
 
     if (

@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, eq, gte, lt } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lt, lte } from "drizzle-orm";
 import { db } from "@/db";
 import {
   marketplacePayments,
@@ -9,10 +9,12 @@ import {
   restaurants,
   settlementLedgerEntries,
   financialAuditEvents,
+  restaurantAgreements,
+  restaurantAgreementTerms,
 } from "@/db/schema";
 import {
   calculateNetPayable,
-  buildComponentsFromPaymentOrder,
+  buildSettlementComponents,
   type SettlementComponents,
 } from "./settlement-calculation";
 
@@ -36,7 +38,7 @@ import {
  *   net_payable_paise    = gross - discounts - commission - commission_gst - refunds - chargebacks + adjustments
  *
  * Customer GST, restaurant GST, and TCS are never included in settlement
- * records — they are not the restaurant's money and must not be double-counted.
+ * records â€” they are not the restaurant's money and must not be double-counted.
  */
 
 export type SettlementRecordInput = {
@@ -133,12 +135,38 @@ export async function generateSettlementRecordsForWindow(input: {
       continue;
     }
 
-    const gstRateBps = restaurant.gstRateBps ?? 0;
-    const components: SettlementComponents = buildComponentsFromPaymentOrder({
-      amountCents: payment.amountCents,
-      platformFeeCents: order.platformFeeCents,
-      refundedAmountCents: payment.refundedAmountCents,
-      gstRateBps,
+    if (!payment.capturedAt) throw new Error(`Settlement blocked for order ${order.id}: capture timestamp is missing.`);
+    const [signedTerms] = await db.select({ terms: restaurantAgreementTerms, agreement: restaurantAgreements })
+      .from(restaurantAgreementTerms)
+      .innerJoin(restaurantAgreements, eq(restaurantAgreementTerms.restaurantId, restaurantAgreements.restaurantId))
+      .where(and(
+        eq(restaurantAgreementTerms.restaurantId, payment.restaurantId),
+        inArray(restaurantAgreements.status, ["signed", "activated"]),
+        lte(restaurantAgreementTerms.effectiveFrom, payment.capturedAt),
+        lte(restaurantAgreementTerms.signedAt, payment.capturedAt),
+        lte(restaurantAgreements.signedAt, payment.capturedAt),
+      ))
+      .orderBy(desc(restaurantAgreementTerms.effectiveFrom))
+      .limit(1);
+    if (!signedTerms || !signedTerms.terms.termsHash || !signedTerms.agreement.signedAt ||
+        (!signedTerms.agreement.signedPdfUrl && !(signedTerms.agreement.esignReference && signedTerms.agreement.esignProvider !== "stub")) ||
+        (!signedTerms.terms.signedPdfUrl && !(signedTerms.terms.esignReference && signedTerms.agreement.esignProvider !== "stub"))) {
+      throw new Error(`Settlement blocked for order ${order.id}: no activated, signed agreement terms with evidence.`);
+    }
+
+    if ((order.discountCents ?? 0) !== 0 || (payment.refundedAmountCents ?? 0) !== 0) {
+      throw new Error(`Settlement blocked for order ${order.id}: discount funding or refund allocation is not recorded.`);
+    }
+
+    const grossPaise = order.subtotalCents * 100;
+    const components: SettlementComponents = buildSettlementComponents({
+      grossPaise,
+      restaurantFundedDiscountPaise: 0,
+      marketplaceFundedDiscountPaise: 0,
+      commissionableBasePaise: grossPaise,
+      commissionRateBps: signedTerms.terms.commissionRateBps,
+      commissionGstRateBps: signedTerms.terms.commissionGstRateBps,
+      refundPaise: 0,
     });
 
     const netPayablePaise = calculateNetPayable(components);
@@ -167,6 +195,10 @@ export async function generateSettlementRecordsForWindow(input: {
         externalId: recordInput.externalId,
         calculationVersion: recordInput.calculationVersion,
         grossPaise: recordInput.grossPaise,
+        agreementTermsId: signedTerms.terms.id,
+        agreementVersion: signedTerms.terms.agreementVersion,
+        commissionRateBps: signedTerms.terms.commissionRateBps,
+        commissionGstRateBps: signedTerms.terms.commissionGstRateBps,
         restaurantFundedDiscountPaise: 0,
         marketplaceFundedDiscountPaise: 0,
         commissionPaise: recordInput.commissionPaise,
@@ -177,6 +209,8 @@ export async function generateSettlementRecordsForWindow(input: {
         netPayablePaise,
         currency: recordInput.currency,
         eligible: true,
+        sourceType: "ONLINE_PAYMENT",
+        eligibleAt: recordInput.capturedAt,
         capturedAt: recordInput.capturedAt,
         createdAt: now,
         updatedAt: now,

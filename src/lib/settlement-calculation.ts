@@ -1,71 +1,50 @@
 /**
- * Settlement calculation engine (Module A).
- *
- * Pure calculation rules for determining how much a restaurant is owed.
- * All amounts are integer paise. No DB, network, or server-only state.
- *
- * Component treatment:
- *   Eligible food value        -> Credit (gross_paise)
- *   Restaurant-funded discounts -> Deduction (per funding responsibility)
- *   Marketplace-funded discounts -> Deduction (per funding responsibility)
- *   Marketplace commission     -> Deduction
- *   Applicable commission GST  -> Deduction where contractually applicable
- *   Refunds                    -> Deduction
- *   Chargebacks                -> Adjustment
- *   Other approved adjustments -> Debit or credit
- *   Net payable                -> Final settlement amount
- *
- * Safeguards:
- *   - Customer GST, restaurant GST, TCS, and marketplace fees are never
- *     double-counted. Customer GST is collected from the customer and is not
- *     the restaurant's money. Commission GST is GST on the commission only.
- *   - Integer paise throughout.
- *   - Immutable: this module only calculates, never mutates.
+ * Authoritative settlement calculation engine.
+ * All monetary values are integer paise.
+ * Commission and commission GST rates are explicit contractual inputs.
  */
 
 export type SettlementComponents = {
-  /** Gross eligible food value (credit). */
   grossPaise: number;
-  /** Discounts funded by the restaurant (deduction). */
   restaurantFundedDiscountPaise: number;
-  /** Discounts funded by the marketplace (deduction). */
   marketplaceFundedDiscountPaise: number;
-  /** Marketplace commission (deduction). */
   commissionPaise: number;
-  /** GST on commission, where contractually applicable (deduction). */
   commissionGstPaise: number;
-  /** Refunds (deduction). */
   refundPaise: number;
-  /** Chargebacks (adjustment, treated as deduction here). */
   chargebackPaise: number;
-  /** Approved adjustments: positive = credit, negative = debit. */
   adjustmentPaise: number;
 };
 
-/**
- * Calculate the net payable settlement amount from components.
- *
- * Formula:
- *   net = gross - restaurantDiscount - marketplaceDiscount - commission
- *         - commissionGst - refund - chargeback + adjustment
- */
+export type SettlementCalculationInput = {
+  grossPaise: number;
+  restaurantFundedDiscountPaise: number;
+  marketplaceFundedDiscountPaise: number;
+  commissionableBasePaise: number;
+  commissionRateBps: number;
+  commissionGstRateBps: number;
+  refundPaise: number;
+  chargebackPaise?: number;
+  adjustmentPaise?: number;
+};
+
 export function calculateNetPayable(c: SettlementComponents): number {
-  return (
-    c.grossPaise
-    - c.restaurantFundedDiscountPaise
-    - c.marketplaceFundedDiscountPaise
-    - c.commissionPaise
-    - c.commissionGstPaise
-    - c.refundPaise
-    - c.chargebackPaise
-    + c.adjustmentPaise
-  );
+  const net =
+    BigInt(c.grossPaise)
+    - BigInt(c.restaurantFundedDiscountPaise)
+    - BigInt(c.marketplaceFundedDiscountPaise)
+    - BigInt(c.commissionPaise)
+    - BigInt(c.commissionGstPaise)
+    - BigInt(c.refundPaise)
+    - BigInt(c.chargebackPaise)
+    + BigInt(c.adjustmentPaise);
+
+  if (net > BigInt(Number.MAX_SAFE_INTEGER) || net < BigInt(Number.MIN_SAFE_INTEGER)) {
+    throw new Error("Settlement net payable exceeds the safe integer range.");
+  }
+
+  return Number(net);
 }
 
-/**
- * Validate that all components are safe integers and non-negative (except
- * adjustment which can be negative). Throws on invalid input.
- */
 export function validateComponents(c: SettlementComponents): void {
   const nonNegative: [string, number][] = [
     ["grossPaise", c.grossPaise],
@@ -76,54 +55,134 @@ export function validateComponents(c: SettlementComponents): void {
     ["refundPaise", c.refundPaise],
     ["chargebackPaise", c.chargebackPaise],
   ];
+
   for (const [name, value] of nonNegative) {
     if (!Number.isSafeInteger(value) || value < 0) {
-      throw new Error(`Settlement component ${name} must be a non-negative safe integer, got ${value}.`);
+      throw new Error(`Settlement component ${name} must be a non-negative safe integer.`);
     }
   }
+
   if (!Number.isSafeInteger(c.adjustmentPaise)) {
-    throw new Error(`Settlement component adjustmentPaise must be a safe integer, got ${c.adjustmentPaise}.`);
+    throw new Error("Settlement adjustment must be a safe integer.");
   }
-  const net = calculateNetPayable(c);
-  if (net < 0) {
-    throw new Error(`Net payable cannot be negative (calculated ${net}). Review components.`);
+
+  const netPayablePaise = calculateNetPayable(c);
+  if (!Number.isSafeInteger(netPayablePaise)) {
+    throw new Error("Settlement net payable exceeds the safe integer range.");
+  }
+  if (netPayablePaise < 0) {
+    throw new Error("Settlement net payable cannot be negative.");
   }
 }
 
 /**
- * Build settlement components from a marketplace payment and order.
- * Customer GST is never included — it is not the restaurant's money.
- * Commission GST is calculated from the restaurant's GST rate (basis points).
+ * Commission is calculated only from the explicitly supplied contractual
+ * commissionable base. GST is calculated on commission using Savour's
+ * applicable GST rate, never the restaurant's food GST rate.
  */
-export function buildComponentsFromPaymentOrder({
-  amountCents,
-  platformFeeCents,
-  refundedAmountCents,
-  gstRateBps,
-}: {
+export function buildSettlementComponents(
+  input: SettlementCalculationInput,
+): SettlementComponents {
+  const {
+    grossPaise,
+    restaurantFundedDiscountPaise,
+    marketplaceFundedDiscountPaise,
+    commissionableBasePaise,
+    commissionRateBps,
+    commissionGstRateBps,
+    refundPaise,
+    chargebackPaise = 0,
+    adjustmentPaise = 0,
+  } = input;
+
+  const monetaryInputs: [string, number][] = [
+    ["grossPaise", grossPaise],
+    ["restaurantFundedDiscountPaise", restaurantFundedDiscountPaise],
+    ["marketplaceFundedDiscountPaise", marketplaceFundedDiscountPaise],
+    ["commissionableBasePaise", commissionableBasePaise],
+    ["refundPaise", refundPaise],
+    ["chargebackPaise", chargebackPaise],
+  ];
+
+  for (const [name, value] of monetaryInputs) {
+    if (!Number.isSafeInteger(value) || value < 0) {
+      throw new Error(`${name} must be a non-negative safe integer.`);
+    }
+  }
+
+  if (!Number.isSafeInteger(adjustmentPaise)) {
+    throw new Error("adjustmentPaise must be a safe integer.");
+  }
+
+  for (const [name, rate] of [
+    ["commissionRateBps", commissionRateBps],
+    ["commissionGstRateBps", commissionGstRateBps],
+  ] as const) {
+    if (!Number.isSafeInteger(rate) || rate < 0 || rate > 100_000) {
+      throw new Error(`${name} must be a valid non-negative basis-point rate.`);
+    }
+  }
+
+  if (commissionableBasePaise > grossPaise) {
+    throw new Error("Commissionable base cannot exceed gross eligible value.");
+  }
+
+  if (refundPaise > grossPaise) {
+    throw new Error("Refund cannot exceed gross eligible value.");
+  }
+
+  const roundBasisPoints = (amountPaise: number, rateBps: number): number => {
+    const numerator = BigInt(amountPaise) * BigInt(rateBps);
+    const rounded = (numerator + BigInt(5000)) / BigInt(10000);
+
+    if (rounded > BigInt(Number.MAX_SAFE_INTEGER)) {
+      throw new Error("Calculated settlement amount exceeds the safe integer range.");
+    }
+
+    return Number(rounded);
+  };
+
+  const commissionPaise = roundBasisPoints(
+    commissionableBasePaise,
+    commissionRateBps,
+  );
+  const commissionGstPaise = roundBasisPoints(
+    commissionPaise,
+    commissionGstRateBps,
+  );
+
+  const components: SettlementComponents = {
+    grossPaise,
+    restaurantFundedDiscountPaise,
+    marketplaceFundedDiscountPaise,
+    commissionPaise,
+    commissionGstPaise,
+    refundPaise,
+    chargebackPaise,
+    adjustmentPaise,
+  };
+
+  validateComponents(components);
+  return components;
+}
+
+
+/**
+ * Temporary compatibility guard.
+ * Legacy inputs do not contain signed commission terms or Savour's
+ * commission GST rate. Refuse to calculate rather than create an
+ * incorrect merchant payable amount.
+ *
+ * Replace callers with buildSettlementComponents once authoritative
+ * commercial terms are available.
+ */
+export function buildComponentsFromPaymentOrder(_input: {
   amountCents: number;
   platformFeeCents: number;
   refundedAmountCents: number;
   gstRateBps: number;
 }): SettlementComponents {
-  const grossPaise = Math.max(0, Math.trunc(amountCents));
-  const commissionPaise = Math.max(0, Math.trunc(platformFeeCents));
-  const commissionGstPaise = gstRateBps > 0 && commissionPaise > 0
-    ? Math.round((commissionPaise * gstRateBps) / 10_000)
-    : 0;
-  const refundPaise = Math.min(
-    grossPaise,
-    Math.max(0, Math.trunc(refundedAmountCents)),
+  throw new Error(
+    "Settlement blocked: legacy calculation lacks signed commission terms and Savour commission GST rate.",
   );
-
-  return {
-    grossPaise,
-    restaurantFundedDiscountPaise: 0,
-    marketplaceFundedDiscountPaise: 0,
-    commissionPaise,
-    commissionGstPaise,
-    refundPaise,
-    chargebackPaise: 0,
-    adjustmentPaise: 0,
-  };
 }

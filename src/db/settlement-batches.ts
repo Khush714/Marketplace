@@ -193,21 +193,21 @@ export async function generateBatchForRestaurant(input: {
   const exclusions: { settlementExternalId: string; reason: string }[] = [];
 
   for (const record of eligibleRecords) {
-    if (!record.capturedAt) {
-      exclusions.push({ settlementExternalId: record.externalId, reason: "missing_capture_time" });
+    if (!record.eligibleAt) {
+      exclusions.push({ settlementExternalId: record.externalId, reason: "missing_eligibility_time" });
       continue;
     }
 
-    const capturedIstDate = new Date(record.capturedAt.getTime() + IST_OFFSET_MS);
-    capturedIstDate.setUTCHours(0, 0, 0, 0);
+    const eligibleIstDate = new Date(record.eligibleAt.getTime() + IST_OFFSET_MS);
+    eligibleIstDate.setUTCHours(0, 0, 0, 0);
     const earliestSupportedDate = new Date(input.processingDate.getTime() - 365 * 86_400_000);
-    if (capturedIstDate < earliestSupportedDate) {
+    if (eligibleIstDate < earliestSupportedDate) {
       throw new Error(
         `Settlement ${record.externalId} is older than the supported 365-day processing calendar horizon. Review it before generating a batch.`,
       );
     }
 
-    const processing = payoutProcessingDate(record.capturedAt, {
+    const processing = payoutProcessingDate(record.eligibleAt, {
       cycle,
       cutoffTime,
       weeklyDay,
@@ -238,9 +238,15 @@ export async function generateBatchForRestaurant(input: {
   const lines = dueRecords.map(({ record }) => ({
     settlementExternalId: record.externalId,
     marketplaceOrderId: record.marketplaceOrderId.toString(),
+    sourceType: record.sourceType,
+    eligibleAt: record.eligibleAt,
     grossPaise: record.grossPaise,
+    restaurantFundedDiscountPaise: record.restaurantFundedDiscountPaise,
+    marketplaceFundedDiscountPaise: record.marketplaceFundedDiscountPaise,
     commissionPaise: record.commissionPaise,
+    commissionGstPaise: record.commissionGstPaise,
     refundPaise: record.refundPaise,
+    chargebackPaise: record.chargebackPaise,
     adjustmentPaise: record.adjustmentPaise,
     netPaise: record.netPayablePaise,
     currency: record.currency,
@@ -250,14 +256,20 @@ export async function generateBatchForRestaurant(input: {
   const previewSettlements: PayoutSettlementInput[] = lines.map((line) => ({
     externalId: line.settlementExternalId,
     marketplaceOrderId: line.marketplaceOrderId,
+    sourceType: line.sourceType as PayoutSettlementInput["sourceType"],
     currency: line.currency,
-    status: "PAID",
-    signatureVerified: true,
+    status: line.sourceType === "COD_CASH_HANDOVER" ? "COD_CASH_RECEIVED" : "PAID",
+    signatureVerified: line.sourceType === "ONLINE_PAYMENT",
     grossPaise: line.grossPaise,
+    restaurantFundedDiscountPaise: line.restaurantFundedDiscountPaise,
+    marketplaceFundedDiscountPaise: line.marketplaceFundedDiscountPaise,
     commissionPaise: line.commissionPaise,
+    commissionGstPaise: line.commissionGstPaise,
     refundPaise: line.refundPaise,
+    chargebackPaise: line.chargebackPaise,
     adjustmentPaise: line.adjustmentPaise,
     netPaise: line.netPaise,
+    eligibleAt: line.eligibleAt,
     capturedAt: line.capturedAt,
   }));
 
@@ -304,8 +316,12 @@ export async function generateBatchForRestaurant(input: {
       status: "DRAFT",
       currency: "INR",
       grossCents: preview.totals.grossPaise,
+      restaurantFundedDiscountCents: preview.totals.restaurantFundedDiscountPaise,
+      marketplaceFundedDiscountCents: preview.totals.marketplaceFundedDiscountPaise,
       commissionCents: preview.totals.commissionPaise,
+      commissionGstCents: preview.totals.commissionGstPaise,
       refundCents: preview.totals.refundPaise,
+      chargebackCents: preview.totals.chargebackPaise,
       adjustmentCents: preview.totals.adjustmentPaise,
       netCents: preview.totals.netPaise,
       lineCount: preview.totals.lineCount,
@@ -326,10 +342,16 @@ export async function generateBatchForRestaurant(input: {
       restaurantId: input.restaurantId,
       batchId: batch.id,
       settlementExternalId: line.settlementExternalId,
+      sourceType: line.sourceType,
+      eligibleAt: line.eligibleAt,
       marketplaceOrderId: line.marketplaceOrderId,
       grossCents: line.grossPaise,
+      restaurantFundedDiscountCents: line.restaurantFundedDiscountPaise,
+      marketplaceFundedDiscountCents: line.marketplaceFundedDiscountPaise,
       commissionCents: line.commissionPaise,
+      commissionGstCents: line.commissionGstPaise,
       refundCents: line.refundPaise,
+      chargebackCents: line.chargebackPaise,
       adjustmentCents: line.adjustmentPaise,
       netCents: line.netPaise,
       currency: line.currency,

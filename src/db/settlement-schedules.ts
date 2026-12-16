@@ -370,14 +370,20 @@ export type BatchLineDto = {
   id: number;
   batchId: string;
   settlementExternalId: string;
+  sourceType: string;
+  eligibleAt: string | null;
   marketplaceOrderId: string;
   grossCents: number;
+  restaurantFundedDiscountCents: number;
+  marketplaceFundedDiscountCents: number;
   commissionCents: number;
+  commissionGstCents: number;
   refundCents: number;
+  chargebackCents: number;
   adjustmentCents: number;
   netCents: number;
   currency: string;
-  capturedAt: string;
+  capturedAt: string | null;
   settlementVersion: number | null;
   reservedPaise: number;
   allocatedPaise: number;
@@ -475,14 +481,20 @@ function batchLineDto(row: typeof merchantPayoutBatchLines.$inferSelect): BatchL
     id: row.id,
     batchId: row.batchId,
     settlementExternalId: row.settlementExternalId,
+    sourceType: row.sourceType,
+    eligibleAt: row.eligibleAt?.toISOString() ?? null,
     marketplaceOrderId: row.marketplaceOrderId,
     grossCents: row.grossCents,
+    restaurantFundedDiscountCents: row.restaurantFundedDiscountCents,
+    marketplaceFundedDiscountCents: row.marketplaceFundedDiscountCents,
     commissionCents: row.commissionCents,
+    commissionGstCents: row.commissionGstCents,
     refundCents: row.refundCents,
+    chargebackCents: row.chargebackCents,
     adjustmentCents: row.adjustmentCents,
     netCents: row.netCents,
     currency: row.currency,
-    capturedAt: row.capturedAt.toISOString(),
+    capturedAt: row.capturedAt?.toISOString() ?? null,
     settlementVersion: row.settlementVersion,
     reservedPaise: row.reservedPaise,
     allocatedPaise: row.allocatedPaise,

@@ -7,6 +7,7 @@ import type {
 import { sql } from "drizzle-orm";
 import {
   bigint,
+  check,
   boolean,
   date,
   doublePrecision,
@@ -44,7 +45,7 @@ export interface OrderItemSnapshot {
 }
 
 /**
- * What a snapshot line actually costs: base × qty plus its modifier selection.
+ * What a snapshot line actually costs: base Ã— qty plus its modifier selection.
  * computeBill charges modifiers once per line (not per unit), so every renderer
  * and the POS bridge must use this same shape or the item list stops summing to
  * the order subtotal.
@@ -65,8 +66,8 @@ export const restaurants = pgTable("restaurants", {
   priceLevel: integer("price_level").notNull().default(2),
   /**
    * Average cost for one person (paise), measured from real order snapshots.
-   * `low` / `high` form a range so customers see a band (e.g. ₹200–400) rather
-   * than a single odd-looking number (e.g. ₹219). Null when not measured.
+   * `low` / `high` form a range so customers see a band (e.g. â‚¹200â€“400) rather
+   * than a single odd-looking number (e.g. â‚¹219). Null when not measured.
    */
   costPerPersonLowCents: integer("cost_per_person_low_cents"),
   costPerPersonHighCents: integer("cost_per_person_high_cents"),
@@ -74,12 +75,12 @@ export const restaurants = pgTable("restaurants", {
   /**
    * Distance from the customer's locality, when the platform actually knows it.
    *
-   * NULL is the honest "we have not measured this" — it is what a newly
+   * NULL is the honest "we have not measured this" â€” it is what a newly
    * onboarded restaurant gets, because onboarding never measured it. The schema
    * default of 2 existed so seeded demo rows sort; inheriting it at redemption
    * (as `rating` used to) printed an invented "2.0 km" on every new listing and
    * made `sort=near` rank by a constant. Customer surfaces render "Nearby"
-   * instead while this is null — see `hasDistance` in lib/domain.ts.
+   * instead while this is null â€” see `hasDistance` in lib/domain.ts.
    */
   distanceKm: real("distance_km"),
   offer: text("offer"),
@@ -93,7 +94,7 @@ export const restaurants = pgTable("restaurants", {
   isActive: boolean("is_active").notNull().default(true),
   externalId: text("external_id").unique(),
   /**
-   * Server-generated canonical public ID (rst_…) the POS ecosystem treats as
+   * Server-generated canonical public ID (rst_â€¦) the POS ecosystem treats as
    * the stable "Marketplace External Restaurant ID". Assigned on first login
    * when absent; partners may never choose or collide on it.
    */
@@ -105,7 +106,7 @@ export const restaurants = pgTable("restaurants", {
    * integration secret can never invalidate the key the restaurant holds for
    * /partner, /partner/menu and /partner/integrations.
    *
-   * NULL means "never separated" — rows onboarded before this column existed
+   * NULL means "never separated" â€” rows onboarded before this column existed
    * (and listings ops provisioned for the POS) fall back to `ownerKeyHash` at
    * authentication time. A non-null value here SHADOWS the owner key: after the
    * first rotation the old shared key stops being a valid passkey, which is the
@@ -132,26 +133,26 @@ export const restaurants = pgTable("restaurants", {
   hsnSacCode: text("hsn_sac_code").notNull().default("996331"),
 }, (t) => [
   // Phase 10 (10.3): `restaurantIdForOwnerKey` resolves identity with
-  // `WHERE owner_key_hash = ?` on an authentication path — without this the
+  // `WHERE owner_key_hash = ?` on an authentication path â€” without this the
   // owner-key exchange is a sequential scan of restaurants on every login.
   index("restaurants_owner_key_hash_idx").on(t.ownerKeyHash),
   index("restaurants_gstin_idx").on(t.gstin),
 ]);
 
 /**
- * A live partner console session — the replacement for "the owner key is the
+ * A live partner console session â€” the replacement for "the owner key is the
  * session".
  *
  * Before this, `owner_key_hash` was asked to do three jobs at once: prove
  * ownership, authenticate every `/api/partner/*` request, and act as the session
  * the browser replayed on each one. The third role is the problem. A bearer
- * secret that authenticates every call is not a session — it is a password with
+ * secret that authenticates every call is not a session â€” it is a password with
  * no expiry, no revocation and no server-side record, so it cannot be ended
  * short of rotating it (which locks the restaurant out of its own console), and
  * it has to be handed to the server on every single request.
  *
- * So the owner key keeps the job it is actually good at — being the long-lived
- * recovery credential, exchanged exactly once for one of these rows — and the
+ * So the owner key keeps the job it is actually good at â€” being the long-lived
+ * recovery credential, exchanged exactly once for one of these rows â€” and the
  * row carries everything a session needs:
  *
  *   - `token_hash`     the session token, hashed at rest like every other token
@@ -200,7 +201,7 @@ export type RestaurantSessionRow = typeof restaurantSessions.$inferSelect;
  * Anonymous customer sessions: the order credential that used to live in
  * localStorage beside the customer's phone number and addresses.
  *
- * `crave.profile.v1` used to hold everything this browser knew — identity,
+ * `crave.profile.v1` used to hold everything this browser knew â€” identity,
  * addresses, favourites, and every placed order's `code` + signed token +
  * tracking token in one JSON blob. One XSS that read that blob got PII *and*
  * the bearer credentials to read or cancel every order the person ever
@@ -212,11 +213,11 @@ export type RestaurantSessionRow = typeof restaurantSessions.$inferSelect;
  * order tokens, and cannot carry the credential away.
  *
  * - `order_codes` is jsonb rather than a join table on purpose: it is written
- *   once per checkout, always read as a whole, and never queried *by* code —
+ *   once per checkout, always read as a whole, and never queried *by* code â€”
  *   a child table would add an FK and migration churn to get set semantics an
  *   array already has. Newest first, capped at the history limit.
  * - No PII, deliberately. A leaked row grants history access for one browser
- *   for the rest of the session's life — addresses and phone numbers are not
+ *   for the rest of the session's life â€” addresses and phone numbers are not
  *   in it, and the bounded `expires_at` caps the window.
  * - `token_hash` is hashed at rest like every other token in this schema, so
  *   a database read does not yield a usable cookie.
@@ -235,7 +236,7 @@ export const customerSessions = pgTable(
   },
   (t) => [
     index("customer_sessions_token_hash_idx").on(t.tokenHash),
-    // Supports the expiry sweep — same reason as restaurant_sessions above.
+    // Supports the expiry sweep â€” same reason as restaurant_sessions above.
     index("customer_sessions_expires_at_idx").on(t.expiresAt),
   ],
 );
@@ -326,7 +327,7 @@ export const connections = pgTable("connections", {
   id: serial("id").primaryKey(),
   /**
    * NO ACTION on purpose (Phase 10, 10.2): connection codes are append-only
-   * history — revocation flips `status`, it never deletes the row — so this
+   * history â€” revocation flips `status`, it never deletes the row â€” so this
    * constraint is the guard that stops a redeemed code from vanishing under
    * the connection it produced. Same reasoning on `integration_sessions.code_id`.
    */
@@ -338,7 +339,7 @@ export const connections = pgTable("connections", {
    * Cascade (Phase 10, 10.2): the redemption binding is meaningless without
    * its restaurant, and an orphaned row would still claim the code was
    * redeemed. `deleteRestaurantById` and `db:reset` delete connections first
-   * today; the cascade is the guarantee for any future path that forgets —
+   * today; the cascade is the guarantee for any future path that forgets â€”
    * it also unblocks `db:seed`, which deletes restaurants without clearing
    * connections and only worked while none existed.
    */
@@ -370,8 +371,8 @@ export const integrationSessions = pgTable(
       .references(() => connectionCodes.id),
     /**
      * The absolute ceiling on the session's life, set at mint and never slid.
-     * A session that keeps getting used must still die here — the POS is
-     * pushed back through the passkey handshake — so this shares a column name
+     * A session that keeps getting used must still die here â€” the POS is
+     * pushed back through the passkey handshake â€” so this shares a column name
      * with the restaurant console's short-lived sessions: the two stores keep
      * the same vocabulary for the same idea.
      */
@@ -403,7 +404,7 @@ export const integrationSessions = pgTable(
 
 /**
  * One-to-one POS identity record for a marketplace restaurant. Traces the
- * identity chain Marketplace → POS Restaurant → Branch → Outlet. `status`:
+ * identity chain Marketplace â†’ POS Restaurant â†’ Branch â†’ Outlet. `status`:
  * "pending" (connected, not yet claimed), "active", "disabled".
  */
 export const integrationRecords = pgTable(
@@ -478,7 +479,7 @@ export const integrationTransferRequests = pgTable(
   ],
 );
 
-/** Append-only audit trail for integration actions (login, rotate, identity…). */
+/** Append-only audit trail for integration actions (login, rotate, identityâ€¦). */
 export const integrationAudit = pgTable(
   "integration_audit",
   {
@@ -646,7 +647,7 @@ export type CustomerFavoriteRow = typeof customerFavorites.$inferSelect;
 /**
  * Server-side cart for a signed-in account. The browser cart remains the source
  * for guests; this row is a bounded sync mirror so a cart survives a device
- * reset. Order money is never read from it — checkout still reprices every line.
+ * reset. Order money is never read from it â€” checkout still reprices every line.
  */
 export const customerCarts = pgTable(
   "customer_carts",
@@ -733,9 +734,9 @@ export const orders = pgTable(
     /**
      * RESTRICT, not cascade (Phase 10, 10.2): orders are financial records.
      * Removing a restaurant may only remove its orders through an explicit
-     * DELETE — `deleteRestaurantById` does exactly that, in the same
+     * DELETE â€” `deleteRestaurantById` does exactly that, in the same
      * transaction that clears the payment/delivery journals via their
-     * cascades — so a stray or half-implemented delete path fails loudly
+     * cascades â€” so a stray or half-implemented delete path fails loudly
      * instead of silently destroying revenue history. (ON UPDATE stays NO
      * ACTION throughout this schema: every FK target is an immutable serial,
      * there is nothing a cascade-on-update could ever move.)
@@ -753,7 +754,7 @@ export const orders = pgTable(
     paymentMethod: text("payment_method").notNull().default("upi"),
     /**
      * Marketplace payment lifecycle, separate from `integrationStatus`:
-     * UNPAID → PAYMENT_PENDING → PAID | FAILED, then REFUND_PENDING →
+     * UNPAID â†’ PAYMENT_PENDING â†’ PAID | FAILED, then REFUND_PENDING â†’
      * PARTIALLY_REFUNDED | REFUNDED on refunds, PAYMENT_CANCELLED for a
      * cancelled-but-unpaid order. Orders in the kitchen can hold PAID while
      * `integrationStatus` is PREPARING/READY (payment state is orthogonal to
@@ -769,8 +770,8 @@ export const orders = pgTable(
     totalCents: integer("total_cents").notNull(),
     /**
      * Canonical merchant-offer code applied at checkout, when one was used.
-     * Stamped from the server-evaluated promotion — never from a client-supplied
-     * discount — so usage limits and the Merchant App's redemptions count come
+     * Stamped from the server-evaluated promotion â€” never from a client-supplied
+     * discount â€” so usage limits and the Merchant App's redemptions count come
      * from real orders. NULL for the legacy restaurant offer or no discount.
      */
     offerCode: text("offer_code"),
@@ -804,7 +805,7 @@ export const orders = pgTable(
      * stamped on every order unconditionally, so it is true for all of them.
      */
     posConnected: boolean("pos_connected").notNull().default(false),
-    /** Snapshot of the delivery journal row: PENDING → DELIVERED | FAILED. */
+    /** Snapshot of the delivery journal row: PENDING â†’ DELIVERED | FAILED. */
     posDeliveryStatus: text("pos_delivery_status").notNull().default("PENDING"),
     /**
      * POS branch/outlet claim for this order (Phase 7). The client's optional
@@ -815,7 +816,7 @@ export const orders = pgTable(
     outletId: text("outlet_id"),
     branchId: text("branch_id"),
     /**
-     * Real POS lifecycle status (PLACED → PREPARING → READY → COMPLETED, or
+     * Real POS lifecycle status (PLACED â†’ PREPARING â†’ READY â†’ COMPLETED, or
      * CANCELLED/REJECTED terminal). `tracking-view` renders this instead of the
      * elapsed-time demo timeline for POS-connected orders.
      */
@@ -836,7 +837,7 @@ export const orders = pgTable(
      * and its order notifications. NULL for orders created without an inbox hash.
      */
     customerInboxHash: text("customer_inbox_hash"),
-    /** Separate Marketplace ↔ Merchant App lifecycle; never reuse POS integrationStatus. */
+    /** Separate Marketplace â†” Merchant App lifecycle; never reuse POS integrationStatus. */
     merchantManaged: boolean("merchant_managed").notNull().default(false),
     merchantStatus: text("merchant_status").notNull().default("PLACED"),
     merchantStatusUpdatedAt: timestamp("merchant_status_updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -856,7 +857,7 @@ export const orders = pgTable(
       onDelete: "set null",
     }),
     /**
-     * Customer rating for a delivered order (1–5). One immutable review per
+     * Customer rating for a delivered order (1â€“5). One immutable review per
      * order: the first write wins, and the Merchant App may add a single public
      * reply. Stored on the order itself so the order token is also the review
      * capability and there is a second table to keep in sync.
@@ -897,7 +898,7 @@ export const orders = pgTable(
      * wins; retries return the same order instead of creating a duplicate.
      */
     referralInviteId: uuid("referral_invite_id"),
-    /** Separate Marketplace ↔ Merchant App lifecycle; never reuse POS integrationStatus. */
+    /** Separate Marketplace â†” Merchant App lifecycle; never reuse POS integrationStatus. */
     riderManaged: boolean("rider_managed").notNull().default(false),
     riderDeliveryTaskId: text("rider_delivery_task_id"),
     riderManagedAt: timestamp("rider_managed_at", { withTimezone: true }),
@@ -918,7 +919,7 @@ export const orders = pgTable(
     // Phase 10 (10.3): restaurant-scoped recency. The composite's leading
     // column serves plain "orders for this restaurant" lookups (the FK
     // included) and its suffix serves `listIntegrationOrders'`
-    // ORDER BY created_at DESC — a separate plain (restaurant_id) index
+    // ORDER BY created_at DESC â€” a separate plain (restaurant_id) index
     // would only duplicate the prefix.
     index("orders_restaurant_created_idx").on(t.restaurantId, t.createdAt),
     // Phase 10 (10.3): cross-restaurant recency/time-range scans, which the
@@ -935,6 +936,7 @@ export const orders = pgTable(
     // Explicit/proven account-linked history.
     index("orders_customer_account_id_idx").on(t.customerAccountId),
     uniqueIndex("orders_external_order_id_unique").on(t.externalOrderId),
+    uniqueIndex("orders_rider_delivery_task_id_unique").on(t.riderDeliveryTaskId).where(sql`${t.riderDeliveryTaskId} IS NOT NULL`),
     uniqueIndex("orders_tracking_token_hash_unique").on(t.trackingTokenHash),
   ],
 );
@@ -1026,13 +1028,13 @@ export const customerNotifications = pgTable(
 );
 
 /**
- * Delivery journal — the durable at-least-once record of every Marketplace
+ * Delivery journal â€” the durable at-least-once record of every Marketplace
  * order that must reach the POS order bridge (`POST /integrations/marketplace/
  * orders`). Enqueued synchronously at checkout, drained on a retry worker:
- *   PENDING  → currently owed; drain attempts it (backoff ×4, max 5 attempts)
- *   DELIVERED → POS acknowledged (`pos_order_id` filled; a replay of the same
- *              external id returns the same POS order — POS-side idempotency).
- *   FAILED   → terminal outcome that must NOT be retried (e.g. 401/403/422
+ *   PENDING  â†’ currently owed; drain attempts it (backoff Ã—4, max 5 attempts)
+ *   DELIVERED â†’ POS acknowledged (`pos_order_id` filled; a replay of the same
+ *              external id returns the same POS order â€” POS-side idempotency).
+ *   FAILED   â†’ terminal outcome that must NOT be retried (e.g. 401/403/422
  *              unmapped items, or all retry attempts exhausted).
  */
 export const posOrderDeliveries = pgTable(
@@ -1056,7 +1058,7 @@ export const posOrderDeliveries = pgTable(
     index("pos_deliveries_status_attempt_idx").on(t.status, t.nextAttemptAt),
     uniqueIndex("pos_order_deliveries_marketplace_order_id_unique").on(t.marketplaceOrderId),
     uniqueIndex("pos_order_deliveries_external_order_id_unique").on(t.externalOrderId),
-    // Short FK names — auto-generated ones exceed Postgres's 63-char limit and
+    // Short FK names â€” auto-generated ones exceed Postgres's 63-char limit and
     // churn on every push (see menu_item_mod_groups_mod_group_fk note).
     foreignKey({
       name: "pos_deliveries_marketplace_order_fk",
@@ -1073,9 +1075,9 @@ export const posOrderDeliveries = pgTable(
 
 /**
  * Marketplace payment journal (Phase 6). Each marketplace order has at most one
- * live payment recorded per provider; `payment_reference` (PAY-…) is the
+ * live payment recorded per provider; `payment_reference` (PAY-â€¦) is the
  * Marketplace-owned idempotency key and `provider_payment_id` is the provider
- * (e.g. Razorpay pay_…) id. UNIQUE(provider, provider_payment_id) means a
+ * (e.g. Razorpay pay_â€¦) id. UNIQUE(provider, provider_payment_id) means a
  * provider's duplicate capture event can never mint a second payment row.
  * `amount_cents` is the exact integer-paise value verified against
  * orders.total_cents; `amount` mirrors it in rupees for POS parity.
@@ -1089,13 +1091,13 @@ export const marketplacePayments = pgTable(
     externalOrderId: text("external_order_id").notNull(),
     restaurantId: integer("restaurant_id").notNull(),
     provider: text("provider").notNull().default("razorpay"),
-    /** Provider payment id (e.g. pay_…) — NULL until the first provider event. */
+    /** Provider payment id (e.g. pay_â€¦) â€” NULL until the first provider event. */
     providerPaymentId: text("provider_payment_id"),
     /**
-     * Provider order/session id (e.g. order_…) allocated at checkout. The
+     * Provider order/session id (e.g. order_â€¦) allocated at checkout. The
      * capture webhook resolves the local payment through this binding BEFORE the
-     * provider payment id is ever known — Razorpay's payment entity carries its
-     * order_id, so first-sight capture links pay_… to the recorded order.
+     * provider payment id is ever known â€” Razorpay's payment entity carries its
+     * order_id, so first-sight capture links pay_â€¦ to the recorded order.
      */
     providerOrderId: text("provider_order_id"),
     /** Exact order total in paise (verified against orders.total_cents). */
@@ -1105,7 +1107,7 @@ export const marketplacePayments = pgTable(
     currency: text("currency").notNull().default("INR"),
     status: text("status").notNull().default("PAYMENT_PENDING"),
     /**
-     * Phase 9 — did a signature this server verified with a provider secret
+     * Phase 9 â€” did a signature this server verified with a provider secret
      * back the status now on this row? True only once a webhook HMAC or a
      * checkout signature check passed; the local `dev` stand-in and the
      * initial PAYMENT_PENDING record both leave it false, so "who told us this
@@ -1173,11 +1175,11 @@ export const marketplacePaymentEvents = pgTable(
 );
 
 /**
- * At-least-once delivery journal for Marketplace → POS payment webhook pushes
+ * At-least-once delivery journal for Marketplace â†’ POS payment webhook pushes
  * (Phase 6). Mirrors the order-delivery journal: PENDING is drained with
  * backoff until DELIVERED (POS acknowledged, idempotently) or terminal
  * FAILED. `event_id` is the deterministic bridge event id
- * (PAY-…:payment.captured) — the same value on every retry, so POS-side
+ * (PAY-â€¦:payment.captured) â€” the same value on every retry, so POS-side
  * webhook_events dedup makes racing/replayed sends safe.
  */
 export const marketplacePosPaymentDeliveries = pgTable(
@@ -1220,7 +1222,7 @@ export const marketplacePosPaymentDeliveries = pgTable(
  * stable `event_id`; the first row for an event_id wins and its status
  * transition is applied exactly once (duplicate replays echo 200, no re-write).
  * `payload_hash` lets the webhook handler detect a replay whose payload differs
- * from the one that already ran (event_id replay → `replay_conflict`).
+ * from the one that already ran (event_id replay â†’ `replay_conflict`).
  */
 export const marketplaceOrderEvents = pgTable(
   "marketplace_order_events",
@@ -1251,6 +1253,75 @@ export const marketplaceOrderEvents = pgTable(
  * bounds and availability; the Marketplace copies these to keep checkout bill
  * validation deterministic without a reverse call.
  */
+export const deliveryNetworkEvents = pgTable(
+  "delivery_network_events",
+  {
+    id: serial("id").primaryKey(),
+    eventId: text("event_id").notNull(),
+    eventType: text("event_type").notNull(),
+    eventVersion: integer("event_version").notNull().default(1),
+    marketplaceOrderId: integer("marketplace_order_id"),
+    marketplaceOrderCode: text("marketplace_order_code"),
+    deliveryTaskId: text("delivery_task_id"),
+    payloadHash: text("payload_hash").notNull(),
+    payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
+    status: text("status").notNull().default("RECEIVED"),
+    errorCode: text("error_code"),
+    receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
+    processedAt: timestamp("processed_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("delivery_network_events_event_id_unique").on(t.eventId),
+    index("delivery_network_events_order_received_idx").on(t.marketplaceOrderId, t.receivedAt),
+    index("delivery_network_events_status_received_idx").on(t.status, t.receivedAt),
+  ],
+);
+export const codCashCollections = pgTable(
+  "cod_cash_collections",
+  {
+    id: serial("id").primaryKey(),
+    marketplaceOrderId: integer("marketplace_order_id").notNull().references(() => orders.id, { onDelete: "restrict" }),
+    restaurantId: integer("restaurant_id").notNull().references(() => restaurants.id, { onDelete: "restrict" }),
+    deliveryNetworkEventId: integer("delivery_network_event_id").notNull().references(() => deliveryNetworkEvents.id, { onDelete: "restrict" }),
+    deliveryTaskId: text("delivery_task_id").notNull(),
+    amountPaise: integer("amount_paise").notNull(),
+    collectedAt: timestamp("collected_at", { withTimezone: true }).notNull(),
+    verificationMethod: text("verification_method").notNull().default("SIGNED_DELIVERY_EVENT"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("cod_cash_collections_order_unique").on(t.marketplaceOrderId),
+    uniqueIndex("cod_cash_collections_event_unique").on(t.deliveryNetworkEventId),
+    uniqueIndex("cod_cash_collections_task_unique").on(t.deliveryTaskId),
+    index("cod_cash_collections_restaurant_collected_idx").on(t.restaurantId, t.collectedAt),
+    check("cod_cash_collections_amount_positive", sql`${t.amountPaise} > 0`),
+  ],
+);
+export const codCashHandovers = pgTable(
+  "cod_cash_handovers",
+  {
+    id: serial("id").primaryKey(),
+    marketplaceOrderId: integer("marketplace_order_id").notNull().references(() => orders.id, { onDelete: "restrict" }),
+    restaurantId: integer("restaurant_id").notNull().references(() => restaurants.id, { onDelete: "restrict" }),
+    deliveryTaskId: text("delivery_task_id").notNull(),
+    amountPaise: integer("amount_paise").notNull(),
+    recipientType: text("recipient_type").notNull(),
+    status: text("status").notNull().default("PENDING"),
+    receivedBy: text("received_by").notNull(),
+    receiptReference: text("receipt_reference"),
+    notes: text("notes"),
+    confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("cod_cash_handovers_order_unique").on(t.marketplaceOrderId),
+    index("cod_cash_handovers_restaurant_status_idx").on(t.restaurantId, t.status, t.confirmedAt),
+    index("cod_cash_handovers_task_idx").on(t.deliveryTaskId),
+    check("cod_cash_handovers_amount_positive", sql`${t.amountPaise} > 0`),
+  ],
+);
+export type CodCashHandoverRow = typeof codCashHandovers.$inferSelect;
 export const modifierGroups = pgTable(
   "modifier_groups",
   {
@@ -1274,7 +1345,7 @@ export const modifierGroups = pgTable(
 );
 
 /**
- * One selectable modifier option inside a group (e.g. "Paneer → +₹60").
+ * One selectable modifier option inside a group (e.g. "Paneer â†’ +â‚¹60").
  * `posGroupId` mirrors the parent group's POS id; `priceCents` is the POS
  * increment in paise. `available` false = sold out at the POS.
  */
@@ -1324,7 +1395,7 @@ export const menuItemModifierGroups = pgTable(
     index("menu_item_mod_groups_restaurant_idx").on(t.restaurantId),
     // Explicit short name: drizzle's auto-generated FK name exceeds Postgres's
     // 63-char limit and Postgres truncates it, which makes every `db:push`
-    // drop/re-add the constraint forever. A stable ≤63-char name ends the churn.
+    // drop/re-add the constraint forever. A stable â‰¤63-char name ends the churn.
     foreignKey({
       name: "menu_item_mod_groups_mod_group_fk",
       columns: [t.modifierGroupId],
@@ -1336,7 +1407,7 @@ export const menuItemModifierGroups = pgTable(
 /**
  * Idempotent menu-webhook ledger. Every inbound event carries a POS `event_id`;
  * the first row for that event_id wins and its minted ids are the canonical
- * ones returned on EVERY retry (Step: dedupe → original ids, never re-mint).
+ * ones returned on EVERY retry (Step: dedupe â†’ original ids, never re-mint).
  * Also the source of truth for the `menu_version` echo the POS acks back.
  */
 export type MenuWebhookEntity =
@@ -1369,7 +1440,7 @@ export type MenuWebhookAction =
  * entity responses use), while `marketplace_*_id` is the entity-scoped name the
  * POS reads in `persistAssignmentsFromResponse`
  * (Backend/integrations/marketplace/menu.js). Emitting only `id` left the POS
- * writing the literal string "undefined" into its mapping tables — and because
+ * writing the literal string "undefined" into its mapping tables â€” and because
  * `marketplace_category_mappings` is unique on
  * (restaurant_id, marketplace_category_id), the FIRST category won that unique
  * key and every later one failed its insert. A 6-category sync produced 1 usable
@@ -1514,7 +1585,11 @@ export const merchantPayoutBatches = pgTable(
     status: text("status").notNull().default("PREVIEW"),
     currency: text("currency").notNull().default("INR"),
     grossCents: integer("gross_cents").notNull().default(0),
+    restaurantFundedDiscountCents: integer("restaurant_funded_discount_cents").notNull().default(0),
+    marketplaceFundedDiscountCents: integer("marketplace_funded_discount_cents").notNull().default(0),
     commissionCents: integer("commission_cents").notNull().default(0),
+    commissionGstCents: integer("commission_gst_cents").notNull().default(0),
+    chargebackCents: integer("chargeback_cents").notNull().default(0),
     refundCents: integer("refund_cents").notNull().default(0),
     adjustmentCents: integer("adjustment_cents").notNull().default(0),
     netCents: integer("net_cents").notNull().default(0),
@@ -1551,19 +1626,25 @@ export const merchantPayoutBatchLines = pgTable(
     restaurantId: integer("restaurant_id").notNull().references(() => restaurants.id, { onDelete: "restrict" }),
     batchId: uuid("batch_id").notNull().references(() => merchantPayoutBatches.id, { onDelete: "restrict" }),
     settlementExternalId: text("settlement_external_id").notNull(),
+    sourceType: text("source_type").notNull().default("ONLINE_PAYMENT"),
+    eligibleAt: timestamp("eligible_at", { withTimezone: true }),
     marketplaceOrderId: text("marketplace_order_id").notNull(),
     grossCents: integer("gross_cents").notNull().default(0),
+    restaurantFundedDiscountCents: integer("restaurant_funded_discount_cents").notNull().default(0),
+    marketplaceFundedDiscountCents: integer("marketplace_funded_discount_cents").notNull().default(0),
     commissionCents: integer("commission_cents").notNull().default(0),
+    commissionGstCents: integer("commission_gst_cents").notNull().default(0),
+    chargebackCents: integer("chargeback_cents").notNull().default(0),
     refundCents: integer("refund_cents").notNull().default(0),
     adjustmentCents: integer("adjustment_cents").notNull().default(0),
     netCents: integer("net_cents").notNull().default(0),
     currency: text("currency").notNull().default("INR"),
-    capturedAt: timestamp("captured_at", { withTimezone: true }).notNull(),
+    capturedAt: timestamp("captured_at", { withTimezone: true }),
     settlementVersion: integer("settlement_version"),
     reservedPaise: integer("reserved_paise").notNull().default(0),
     allocatedPaise: integer("allocated_paise").notNull().default(0),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-    // TCS (Tax Collected at Source) u/s 52 — 1% on net taxable value
+    // TCS (Tax Collected at Source) u/s 52 â€” 1% on net taxable value
     tcsCgstCents: integer("tcs_cgst_cents").notNull().default(0),
     tcsSgstCents: integer("tcs_sgst_cents").notNull().default(0),
     tcsIgstCents: integer("tcs_igst_cents").notNull().default(0),
@@ -1829,7 +1910,7 @@ export type AdminSessionRow = typeof adminSessions.$inferSelect;
  * The plaintext code never lands in the database: only its SHA-256 hash is the
  * primary key, so a read of this table cannot mint a session. `consumed_at` is
  * set by the atomic exchange update, and `expires_at` bounds the window to ten
- * minutes — a code that is never redeemed simply ages out.
+ * minutes â€” a code that is never redeemed simply ages out.
  */
 export const merchantAuthorizationCodes = pgTable(
   "merchant_authorization_codes",
@@ -2130,6 +2211,28 @@ export const restaurantAgreements = pgTable("restaurant_agreements", {
   index("restaurant_agreements_status_idx").on(t.status),
 ]);
 
+export const restaurantAgreementTerms = pgTable("restaurant_agreement_terms", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  restaurantId: integer("restaurant_id").notNull(),
+  agreementVersion: integer("agreement_version").notNull(),
+  commissionRateBps: integer("commission_rate_bps").notNull().default(0),
+  commissionGstRateBps: integer("commission_gst_rate_bps").notNull().default(1800),
+  effectiveFrom: timestamp("effective_from", { withTimezone: true }).notNull(),
+  signedAt: timestamp("signed_at", { withTimezone: true }).notNull(),
+  signedPdfUrl: text("signed_pdf_url"),
+  esignReference: text("esign_reference"),
+  termsHash: text("terms_hash").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  unique("restaurant_agreement_terms_version_unique").on(t.restaurantId, t.agreementVersion),
+  unique("restaurant_agreement_terms_id_restaurant_unique").on(t.id, t.restaurantId),
+  foreignKey({ columns: [t.restaurantId], foreignColumns: [restaurantAgreements.restaurantId], name: "restaurant_agreement_terms_restaurant_fk" }).onDelete("restrict"),
+  index("restaurant_agreement_terms_effective_idx").on(t.restaurantId, t.effectiveFrom),
+  check("restaurant_agreement_terms_version_check", sql`${t.agreementVersion} > 0`),
+  check("restaurant_agreement_terms_commission_check", sql`${t.commissionRateBps} BETWEEN 0 AND 100000`),
+  check("restaurant_agreement_terms_commission_gst_check", sql`${t.commissionGstRateBps} BETWEEN 0 AND 100000`),
+  check("restaurant_agreement_terms_signed_after_effective", sql`${t.signedAt} >= ${t.effectiveFrom}`),
+]);
 /** Append-only agreement execution audit trail. */
 export const agreementEvents = pgTable("agreement_events", {
   id: serial("id").primaryKey(),
@@ -2164,7 +2267,12 @@ export const settlementRecords = pgTable("settlement_records", {
     .notNull()
     .references(() => orders.id, { onDelete: "cascade" }),
   externalId: text("external_id").notNull(),
+  sourceType: text("source_type").notNull().default("ONLINE_PAYMENT"),
   calculationVersion: integer("calculation_version").notNull().default(1),
+  agreementTermsId: uuid("agreement_terms_id"),
+  agreementVersion: integer("agreement_version"),
+  commissionRateBps: integer("commission_rate_bps"),
+  commissionGstRateBps: integer("commission_gst_rate_bps"),
   // Gross food value (credit)
   grossPaise: integer("gross_paise").notNull().default(0),
   // Discounts by funding responsibility
@@ -2182,6 +2290,7 @@ export const settlementRecords = pgTable("settlement_records", {
   currency: text("currency").notNull().default("INR"),
   eligible: boolean("eligible").notNull().default(true),
   eligibilityReason: text("eligibility_reason"),
+  eligibleAt: timestamp("eligible_at", { withTimezone: true }),
   capturedAt: timestamp("captured_at", { withTimezone: true }),
   settledAt: timestamp("settled_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -2193,6 +2302,7 @@ export const settlementRecords = pgTable("settlement_records", {
   index("settlement_records_restaurant_created_idx").on(t.restaurantId, t.createdAt),
   index("settlement_records_external_idx").on(t.externalId),
   index("settlement_records_eligible_idx").on(t.restaurantId, t.eligible, t.createdAt),
+  foreignKey({ columns: [t.agreementTermsId, t.restaurantId], foreignColumns: [restaurantAgreementTerms.id, restaurantAgreementTerms.restaurantId], name: "settlement_records_agreement_terms_restaurant_fk" }).onDelete("restrict"),
 ]);
 
 export type SettlementRecordRow = typeof settlementRecords.$inferSelect;

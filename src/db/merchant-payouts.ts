@@ -4,13 +4,12 @@ import { randomBytes } from "node:crypto";
 import { and, asc, desc, eq, gte, inArray, lt } from "drizzle-orm";
 import { db } from "@/db";
 import {
-  marketplacePayments,
   merchantPayoutBatchLines,
   merchantPayoutBatches,
   merchantPayoutEvents,
   merchantPayoutOutbox,
   merchantPayoutSettings,
-  orders,
+  settlementRecords,
   type MerchantPayoutBatchRow,
 } from "@/db/schema";
 import { getPayoutAccount } from "@/db/merchant-compliance";
@@ -24,9 +23,9 @@ import {
   PayoutNotFoundError,
   type PayoutBatchStatus,
   type PayoutCycle,
+  type PayoutSourceType,
   type PayoutWindow,
 } from "@/lib/payout-core";
-import { toMerchantSettlement } from "@/lib/merchant-settlements";
 
 /**
  * Bounded read for one closed window. An overflow refuses the preview instead
@@ -59,8 +58,12 @@ export type MerchantPayoutBatchDto = {
   idempotencyKey: string;
   checksum: string;
   grossPaise: number;
+  restaurantFundedDiscountPaise: number;
+  marketplaceFundedDiscountPaise: number;
   commissionPaise: number;
+  commissionGstPaise: number;
   refundPaise: number;
+  chargebackPaise: number;
   adjustmentPaise: number;
   netPaise: number;
   lineCount: number;
@@ -102,35 +105,27 @@ type PayoutWindowLoad = {
   allocated: Set<string>;
 };
 
-function toSettlementInputs(rows: {
-  payment: typeof marketplacePayments.$inferSelect;
-  order: typeof orders.$inferSelect;
-}[]) {
-  return rows.map(({ payment, order }) => {
-    const record = toMerchantSettlement({
-      paymentReference: payment.paymentReference,
-      providerPaymentId: payment.providerPaymentId,
-      currency: payment.currency,
-      status: payment.status,
-      signatureVerified: payment.signatureVerified,
-      amountCents: payment.amountCents,
-      refundedAmountCents: payment.refundedAmountCents,
-      capturedAt: payment.capturedAt,
-      updatedAt: payment.updatedAt,
-      order: { id: order.id, code: order.code, platformFeeCents: order.platformFeeCents },
-    });
+function toSettlementInputs(rows: (typeof settlementRecords.$inferSelect)[]) {
+  return rows.map((record) => {
+    const sourceType = record.sourceType as PayoutSourceType;
     return {
       externalId: record.externalId,
-      marketplaceOrderId: record.marketplaceOrderId,
-      currency: payment.currency,
-      status: payment.status,
-      signatureVerified: payment.signatureVerified,
+      marketplaceOrderId: String(record.marketplaceOrderId),
+      sourceType,
+      currency: record.currency,
+      status: sourceType === "COD_CASH_HANDOVER" ? "COD_CASH_RECEIVED" : "PAID",
+      signatureVerified: sourceType === "ONLINE_PAYMENT",
       grossPaise: record.grossPaise,
+      restaurantFundedDiscountPaise: record.restaurantFundedDiscountPaise,
+      marketplaceFundedDiscountPaise: record.marketplaceFundedDiscountPaise,
       commissionPaise: record.commissionPaise,
+      commissionGstPaise: record.commissionGstPaise,
       refundPaise: record.refundPaise,
+      chargebackPaise: record.chargebackPaise,
       adjustmentPaise: record.adjustmentPaise,
-      netPaise: record.netPaise,
-      capturedAt: payment.capturedAt,
+      netPaise: record.netPayablePaise,
+      eligibleAt: record.eligibleAt,
+      capturedAt: record.capturedAt,
     };
   });
 }
@@ -155,16 +150,15 @@ async function loadPayoutWindow(
   const window = payoutCycleWindow(settings.cycle, now);
 
   const rows = await database
-    .select({ payment: marketplacePayments, order: orders })
-    .from(marketplacePayments)
-    .innerJoin(orders, eq(marketplacePayments.marketplaceOrderId, orders.id))
+    .select()
+    .from(settlementRecords)
     .where(and(
-      eq(marketplacePayments.restaurantId, restaurantId),
-      eq(orders.restaurantId, restaurantId),
-      gte(marketplacePayments.capturedAt, window.periodStart),
-      lt(marketplacePayments.capturedAt, window.periodEnd),
+      eq(settlementRecords.restaurantId, restaurantId),
+      eq(settlementRecords.eligible, true),
+      gte(settlementRecords.eligibleAt, window.periodStart),
+      lt(settlementRecords.eligibleAt, window.periodEnd),
     ))
-    .orderBy(asc(marketplacePayments.capturedAt))
+    .orderBy(asc(settlementRecords.eligibleAt))
     .limit(MAX_PREVIEW_SETTLEMENTS + 1);
 
   const overflow = rows.length > MAX_PREVIEW_SETTLEMENTS;
@@ -266,8 +260,12 @@ function batchDto(
     idempotencyKey: row.idempotencyKey,
     checksum: row.checksum,
     grossPaise: row.grossCents,
+    restaurantFundedDiscountPaise: row.restaurantFundedDiscountCents,
+    marketplaceFundedDiscountPaise: row.marketplaceFundedDiscountCents,
     commissionPaise: row.commissionCents,
+    commissionGstPaise: row.commissionGstCents,
     refundPaise: row.refundCents,
+    chargebackPaise: row.chargebackCents,
     adjustmentPaise: row.adjustmentCents,
     netPaise: row.netCents,
     lineCount: row.lineCount,
@@ -335,8 +333,12 @@ export async function createPayoutBatch(restaurantId: number, now = new Date()):
         status: "DRAFT",
         currency: "INR",
         grossCents: preview.totals.grossPaise,
+        restaurantFundedDiscountCents: preview.totals.restaurantFundedDiscountPaise,
+        marketplaceFundedDiscountCents: preview.totals.marketplaceFundedDiscountPaise,
         commissionCents: preview.totals.commissionPaise,
+        commissionGstCents: preview.totals.commissionGstPaise,
         refundCents: preview.totals.refundPaise,
+        chargebackCents: preview.totals.chargebackPaise,
         adjustmentCents: preview.totals.adjustmentPaise,
         netCents: preview.totals.netPaise,
         lineCount: preview.totals.lineCount,
@@ -356,9 +358,15 @@ export async function createPayoutBatch(restaurantId: number, now = new Date()):
         batchId: batch.id,
         settlementExternalId: line.settlementExternalId,
         marketplaceOrderId: line.marketplaceOrderId,
+        sourceType: line.sourceType,
+        eligibleAt: line.eligibleAt,
         grossCents: line.grossPaise,
+        restaurantFundedDiscountCents: line.restaurantFundedDiscountPaise,
+        marketplaceFundedDiscountCents: line.marketplaceFundedDiscountPaise,
         commissionCents: line.commissionPaise,
+        commissionGstCents: line.commissionGstPaise,
         refundCents: line.refundPaise,
+        chargebackCents: line.chargebackPaise,
         adjustmentCents: line.adjustmentPaise,
         netCents: line.netPaise,
         currency: line.currency,
