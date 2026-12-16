@@ -28,7 +28,14 @@ export async function GET(req: Request) {
   }
 
   const inboxHash = hashInboxToken(token);
-  const inbox = await listCustomerNotifications(inboxHash, 50);
+  let inbox;
+  try {
+    inbox = await listCustomerNotifications(inboxHash, 50);
+  } catch {
+    // Notification store unavailable (e.g. Preview DB not provisioned).
+    // Return an empty inbox so the page keeps rendering instead of 500ing.
+    inbox = { notifications: [], unreadCount: 0 };
+  }
   return Response.json(inbox, { headers: NO_STORE });
 }
 
@@ -64,9 +71,24 @@ export async function PATCH(req: Request) {
   }
 
   const inboxHash = hashInboxToken(token);
-  const updated = await markCustomerNotificationsRead(inboxHash, ids);
+  let updated = 0;
+  try {
+    updated = await markCustomerNotificationsRead(inboxHash, ids);
+  } catch {
+    // Notification store unavailable: report zero updates, empty inbox.
+    return Response.json(
+      { ok: true, updated: 0, notifications: [], unreadCount: 0 },
+      { headers: NO_STORE },
+    );
+  }
+  let inbox;
+  try {
+    inbox = await listCustomerNotifications(inboxHash, 50);
+  } catch {
+    inbox = { notifications: [], unreadCount: 0 };
+  }
   return Response.json(
-    { ok: true, updated, ...(await listCustomerNotifications(inboxHash, 50)) },
+    { ok: true, updated, ...inbox },
     { headers: NO_STORE },
   );
 }
