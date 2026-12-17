@@ -15,15 +15,11 @@ export const runtime = "nodejs";
  * sees that restaurant's data.
  */
 export async function POST(req: NextRequest) {
-  let body: { restaurant_id?: unknown; owner_key?: unknown };
-  try {
-    body = (await readJsonBody(req)) as { restaurant_id?: unknown; owner_key?: unknown };
-  } catch {
-    return NextResponse.json(
-      { ok: false, error: "Invalid request", code: "BAD_JSON" },
-      { status: 400 },
-    );
+  const result = await readJsonBody(req);
+  if (!result.ok) {
+    return result.response as NextResponse;
   }
+  const body = result.body as { restaurant_id?: unknown; owner_key?: unknown };
 
   const restaurantId = Number(body.restaurant_id);
   const ownerKey = String(body.owner_key ?? "");
