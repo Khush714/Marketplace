@@ -8,7 +8,7 @@ import type { ConnectionCodeDto } from "@/lib/types";
 
 type OpsCall = <T>(url: string, init?: RequestInit) => Promise<T>;
 
-export function CodesPanel({ token, canAct, call }: { token: string; canAct: boolean; call: OpsCall }) {
+export function CodesPanel({ canAct, call, restaurantId }: { canAct: boolean; call: OpsCall; restaurantId: string }) {
   const { toast } = useToast();
   const [codes, setCodes] = useState<ConnectionCodeDto[]>([]);
   const [last, setLast] = useState<ConnectionCodeDto | null>(null);

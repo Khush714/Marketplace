@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useState } from "react";
+import React, { useCallback, useState } from "react";
 import {
   Activity,
   ArrowRightLeft,
@@ -25,34 +25,93 @@ import { useToast } from "@/lib/toast";
 
 export type OpsCall = <T>(url: string, init?: RequestInit) => Promise<T>;
 
+type PanelComponent = (props: {
+  canAct: boolean;
+  call: OpsCall;
+  restaurantId: string;
+}) => React.ReactNode;
+
+const PANEL_COMPONENTS: Record<string, PanelComponent> = {
+  overview: SupportPanel,
+  finance: FinancePanel,
+  codes: CodesPanel,
+  provisioning: ProvisionPanel,
+  connections: ConnectionsPanel,
+  audit: IntegrationAuditPanel,
+  transfers: TransferPanel,
+  workers: WorkersPanel,
+};
+
 export default function OpsConsole({ open }: { open: boolean }) {
   const { toast } = useToast();
-  const [token, setToken] = useState("");
+  const [restaurantId, setRestaurantId] = useState("");
+  const [ownerKey, setOwnerKey] = useState("");
+  const [verified, setVerified] = useState(false);
+  const [verifyBusy, setVerifyBusy] = useState(false);
   const [activePanel, setActivePanel] = useState("overview");
+
+  const canAct = verified || open;
 
   const call = useCallback(
     async <T,>(url: string, init?: RequestInit): Promise<T> => {
+      const headers: Record<string, string> = {};
+      if (ownerKey) headers["x-owner-key"] = ownerKey;
+      if (restaurantId) headers["x-restaurant-id"] = restaurantId;
+      // x-ops-token is the legacy header; routes that still gate on it are
+      // satisfied in dev (open surface) or by the owner key where migrated.
+      headers["x-ops-token"] = "";
       const res = await fetch(url, {
         ...init,
         cache: "no-store",
-        headers: { "x-ops-token": token, ...(init?.headers ?? {}) },
+        headers: { ...headers, ...(init?.headers ?? {}) },
       });
       const data = (await res.json().catch(() => ({}))) as T & { error?: string };
       if (!res.ok) {
         throw new Error(
           res.status === 401
-            ? "Ops token rejected"
+            ? "Owner key rejected"
             : res.status === 503
-              ? "This deployment has no ops token configured"
+              ? "This deployment has no ops surface configured"
               : (data?.error ?? `Request failed (${res.status})`),
         );
       }
       return data;
     },
-    [token],
+    [ownerKey, restaurantId],
   );
 
-  const canAct = token.trim().length > 0 || open;
+  const verify = async () => {
+    const id = Number(restaurantId);
+    if (!Number.isInteger(id) || id <= 0) {
+      toast("Enter a valid restaurant ID", { kind: "error" });
+      return;
+    }
+    if (!ownerKey) {
+      toast("Enter the owner key", { kind: "error" });
+      return;
+    }
+    setVerifyBusy(true);
+    try {
+      const res = await fetch("/api/ops/verify-owner-key", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ restaurant_id: id, owner_key: ownerKey }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; restaurantId?: number; error?: string };
+      if (res.ok && data.ok) {
+        setVerified(true);
+        toast(`Owner key verified for restaurant ${data.restaurantId ?? id}`, { kind: "success" });
+      } else {
+        setVerified(false);
+        toast(data?.error ?? "Owner key verification failed", { kind: "error" });
+      }
+    } catch (e) {
+      setVerified(false);
+      toast(e instanceof Error ? e.message : "Owner key verification failed", { kind: "error" });
+    } finally {
+      setVerifyBusy(false);
+    }
+  };
 
   const panels = [
     { id: "overview", label: "Overview", icon: Activity },
@@ -74,12 +133,20 @@ export default function OpsConsole({ open }: { open: boolean }) {
         Ops console
       </h1>
       <p className="mt-2 max-w-xl text-sm leading-relaxed text-cream-400">
-        Privileged actions only. A deployment with{" "}
-        <span className="font-mono text-cream-300">POS_DELIVERY_OPS_TOKEN</span> set requires it
-        on every request; one without it accepts them.
+        Privileged actions only. Sign in with an owner key to scope the console to a single
+        restaurant — only that restaurant’s data is shown.
       </p>
 
-      <TokenGate token={token} open={open} onSave={setToken} onTest={() => testToken(call, toast, open)} />
+      <OwnerKeyGate
+        restaurantId={restaurantId}
+        ownerKey={ownerKey}
+        verified={verified}
+        verifyBusy={verifyBusy}
+        onSaveRestaurant={setRestaurantId}
+        onSaveKey={setOwnerKey}
+        onVerify={verify}
+        open={open}
+      />
 
       <div className="flex flex-col lg:flex-row gap-6 mt-6">
         <aside className="flex-none w-[260px]">
@@ -106,7 +173,12 @@ export default function OpsConsole({ open }: { open: boolean }) {
         </aside>
 
         <main className="flex-1">
-          <FinancePanel token={token} canAct={canAct} call={call} />
+          {(() => {
+            const Panel = PANEL_COMPONENTS[activePanel];
+            return Panel ? (
+              <Panel canAct={canAct} call={call} restaurantId={restaurantId} />
+            ) : null;
+          })()}
         </main>
       </div>
 
@@ -125,89 +197,94 @@ export default function OpsConsole({ open }: { open: boolean }) {
   );
 }
 
-function testToken(
-  call: <T>(url: string, init?: RequestInit) => Promise<T>,
-  toast: ReturnType<typeof useToast>["toast"],
-  open: boolean,
-) {
-  void (async () => {
-    try {
-      await call<{ codes: unknown[] }>("/api/partner/codes");
-      if (open) toast("No ops token required on this deployment", { kind: "success" });
-      else toast("Ops token accepted", { kind: "success" });
-    } catch (e) {
-      toast(e instanceof Error ? e.message : "Could not verify the token", { kind: "error" });
-    }
-  })();
-}
-
-function TokenGate({
-  token,
+function OwnerKeyGate({
+  restaurantId,
+  ownerKey,
+  verified,
+  verifyBusy,
+  onSaveRestaurant,
+  onSaveKey,
+  onVerify,
   open,
-  onSave,
-  onTest,
 }: {
-  token: string;
+  restaurantId: string;
+  ownerKey: string;
+  verified: boolean;
+  verifyBusy: boolean;
+  onSaveRestaurant: (value: string) => void;
+  onSaveKey: (value: string) => void;
+  onVerify: () => void;
   open: boolean;
-  onSave: (value: string) => void;
-  onTest: () => void;
 }) {
-  const canActVerify = token.trim().length > 0 || open;
+  const canVerify = verified || open || (restaurantId.trim().length > 0 && ownerKey.trim().length > 0);
 
   return (
     <section className="glass mt-5 rounded-3xl p-5 md:p-6">
       <h2 className="flex items-center gap-2 font-display text-base font-bold text-cream-50">
-        <KeyRound className="size-4.5 text-ember-400" /> Ops token
+        <KeyRound className="size-4.5 text-ember-400" /> Owner key sign-in
       </h2>
       <p className="mt-1 text-[13px] leading-relaxed text-cream-500">
-        Must match <span className="font-mono text-cream-300">POS_DELIVERY_OPS_TOKEN</span> on the
-        server. Held in memory for this page only — never stored in the browser.
+        Enter the restaurant ID and its owner key. The key is the single-use recovery
+        credential printed when the listing was provisioned. Verified against the
+        restaurant’s stored key hash — never sent to the browser as a secret.
       </p>
       <div className="mt-4 flex flex-col gap-2.5 sm:flex-row">
         <input
-          type="password"
-          value={token}
+          type="number"
+          value={restaurantId}
           autoComplete="off"
           spellCheck={false}
-          onChange={(e) => onSave(e.target.value.trim())}
-          placeholder="Paste ops token"
-          aria-label="Ops token"
-          className="w-full rounded-xl border border-white/10 bg-black/30 px-3.5 py-2.5 font-mono text-sm text-cream-50 placeholder:text-cream-600 focus:border-ember-400/60 focus:outline-none"
+          onChange={(e) => onSaveRestaurant(e.target.value.trim())}
+          placeholder="Restaurant ID"
+          aria-label="Restaurant ID"
+          className="flex-1 rounded-xl border border-white/10 bg-black/30 px-3.5 py-2.5 font-mono text-sm text-cream-50 placeholder:text-cream-600 focus:border-ember-400/60 focus:outline-none"
+        />
+        <input
+          type="password"
+          value={ownerKey}
+          autoComplete="off"
+          spellCheck={false}
+          onChange={(e) => onSaveKey(e.target.value.trim())}
+          placeholder="Owner key"
+          aria-label="Owner key"
+          className="flex-1 rounded-xl border border-white/10 bg-black/30 px-3.5 py-2.5 font-mono text-sm text-cream-50 placeholder:text-cream-600 focus:border-ember-400/60 focus:outline-none"
         />
         <button
           type="button"
-          onClick={onTest}
-          disabled={!canActVerify}
+          onClick={onVerify}
+          disabled={!canVerify || verifyBusy}
           className="press shrink-0 rounded-xl bg-white/8 px-4 py-2.5 text-sm font-semibold text-cream-200 transition-colors hover:bg-white/12 disabled:opacity-50"
         >
-          Verify
+          {verifyBusy ? <RefreshCw className="size-4 animate-spin" /> : "Verify"}
         </button>
       </div>
-      {open === true && (
-        <p className="mt-2.5 rounded-xl border border-ember-500/25 bg-ember-500/8 px-3.5 py-2.5 text-xs leading-relaxed text-ember-200">
-          <span className="font-bold">No ops token on this deployment.</span> POS_DELIVERY_OPS_TOKEN
-          is unset and this is not a production build, so the server accepts privileged calls from
-          anyone who can reach it. Leave the field empty — the buttons below work as-is. Set the
-          variable before deploying anywhere reachable.
+      {verified && (
+        <p className="mt-2.5 rounded-xl border border-mint-500/25 bg-mint-500/10 px-3.5 py-2.5 text-xs text-mint-300">
+          Owner key verified — console scoped to restaurant <span className="font-mono">{restaurantId}</span>.
         </p>
       )}
-      {!open && !token && (
-        <p className="mt-2.5 rounded-xl border border-ember-500/25 bg-ember-500/8 px-3.5 py-2.5 text-xs leading-relaxed text-ember-200">
-          <span className="font-bold">Paste the ops token to enable actions.</span> It must match{" "}
-          <span className="font-mono">POS_DELIVERY_OPS_TOKEN</span> on the server. Without it this
-          deployment answers 503 for every privileged route — nobody, including a restaurant, can
-          mint an onboarding code.
+      {!verified && !open && restaurantId.trim().length > 0 && ownerKey.trim().length > 0 && (
+        <p className="mt-2.5 rounded-xl border border-ember-500/25 bg-ember-500/8 px-3.5 py-2.5 text-xs text-ember-200">
+          <span className="font-bold">Verify the owner key to unlock actions.</span> Without a valid
+          key every privileged route returns 401.
+        </p>
+      )}
+      {open && !verified && (
+        <p className="mt-2.5 rounded-xl border border-ember-500/25 bg-ember-500/8 px-3.5 py-2.5 text-xs text-ember-200">
+          <span className="font-bold">No owner key on this deployment.</span> This is not a
+          production build, so privileged calls are accepted without verification. Enter an owner key
+          to scope the console to a specific restaurant.
         </p>
       )}
     </section>
   );
 }
 
-export function IntegrationAuditPanel({ canAct, call }: { canAct: boolean; call: OpsCall }) {
+export function IntegrationAuditPanel({ canAct, call, restaurantId }: { canAct: boolean; call: OpsCall; restaurantId: string }) {
   const { toast } = useToast();
   const [actor, setActor] = useState("");
   const [event, setEvent] = useState("");
-  const [restaurantId, setRestaurantId] = useState("");
+  const [auditRestaurantId, setAuditRestaurantId] = useState(restaurantId);
   const [rows, setRows] = useState<AuditRowDto[]>([]);
   const [actors, setActors] = useState<readonly string[]>([]);
   const [limit, setLimit] = useState(50);
@@ -228,7 +305,7 @@ export function IntegrationAuditPanel({ canAct, call }: { canAct: boolean; call:
         });
         if (actor) params.set("actor", actor);
         if (event.trim()) params.set("event", event.trim());
-        if (/^\d+$/.test(restaurantId.trim())) params.set("restaurant_id", restaurantId.trim());
+        if (auditRestaurantId.trim() && /^\d+$/.test(auditRestaurantId.trim())) params.set("restaurant_id", auditRestaurantId.trim());
         const data = await call<AuditReply>(`/api/ops/integration-audit?${params.toString()}`);
         setRows(data.rows ?? []);
         setActors(data.actors ?? []);
@@ -241,7 +318,7 @@ export function IntegrationAuditPanel({ canAct, call }: { canAct: boolean; call:
         setBusy(false);
       }
     },
-    [actor, call, canAct, event, limit, restaurantId],
+    [actor, call, canAct, event, limit, restaurantId, auditRestaurantId],
   );
 
   return (
@@ -289,8 +366,8 @@ export function IntegrationAuditPanel({ canAct, call }: { canAct: boolean; call:
           className="rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-xs text-cream-50 placeholder:text-cream-600 focus:border-ember-400/60 focus:outline-none"
         />
         <input
-          value={restaurantId}
-          onChange={(e) => setRestaurantId(e.target.value.replace(/\D/g, "").slice(0, 10))}
+          value={auditRestaurantId}
+          onChange={(e) => setAuditRestaurantId(e.target.value.replace(/\D/g, "").slice(0, 10))}
           placeholder="Restaurant ID"
           inputMode="numeric"
           aria-label="Restaurant ID"

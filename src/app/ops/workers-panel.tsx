@@ -16,7 +16,7 @@ interface PosDrainSummary {
   errored: number;
 }
 
-export function WorkersPanel({ token, canAct, call }: { token: string; canAct: boolean; call: OpsCall }) {
+export function WorkersPanel({ canAct, call, restaurantId }: { canAct: boolean; call: OpsCall; restaurantId: string }) {
   const { toast } = useToast();
   const [pos, setPos] = useState<PosDrainSummary | null>(null);
   const [payments, setPayments] = useState<string | null>(null);

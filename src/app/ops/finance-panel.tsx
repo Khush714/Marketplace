@@ -56,7 +56,7 @@ function statusClass(status: string): string {
   }
 }
 
-export function FinancePanel({ token, canAct, call }: { token: string; canAct: boolean; call: OpsCall }) {
+export function FinancePanel({ canAct, call, restaurantId }: { canAct: boolean; call: OpsCall; restaurantId: string }) {
   const { toast } = useToast();
   const [batches, setBatches] = useState<PayoutBatch[]>([]);
   const [scheduleRequests, setScheduleRequests] = useState<ScheduleRequest[]>([]);

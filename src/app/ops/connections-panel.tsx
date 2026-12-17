@@ -8,7 +8,7 @@ import type { ConnectionDto } from "@/lib/types";
 
 type OpsCall = <T>(url: string, init?: RequestInit) => Promise<T>;
 
-export function ConnectionsPanel({ token, canAct, call }: { token: string; canAct: boolean; call: OpsCall }) {
+export function ConnectionsPanel({ canAct, call, restaurantId }: { canAct: boolean; call: OpsCall; restaurantId: string }) {
   const { toast } = useToast();
   const [rows, setRows] = useState<ConnectionDto[]>([]);
   const [error, setError] = useState<string | null>(null);

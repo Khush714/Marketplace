@@ -22,7 +22,7 @@ interface ListingSetupDto {
   isActive: boolean;
 }
 
-export function ProvisionPanel({ canAct, call }: { canAct: boolean; call: OpsCall }) {
+export function ProvisionPanel({ canAct, call, restaurantId }: { canAct: boolean; call: OpsCall; restaurantId: string }) {
   const { toast } = useToast();
   const [rows, setRows] = useState<ListingSetupDto[]>([]);
   const [error, setError] = useState<string | null>(null);

@@ -22,7 +22,7 @@ interface TransferRow {
   holderStats: { orders: number; openOrders: number };
 }
 
-export function TransferPanel({ canAct, call }: { canAct: boolean; call: OpsCall }) {
+export function TransferPanel({ canAct, call, restaurantId }: { canAct: boolean; call: OpsCall; restaurantId: string }) {
   const { toast } = useToast();
   const [rows, setRows] = useState<TransferRow[]>([]);
   const [error, setError] = useState<string | null>(null);

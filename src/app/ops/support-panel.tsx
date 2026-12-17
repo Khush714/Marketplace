@@ -30,7 +30,7 @@ function when(iso: string): string {
  * is visible, using the same `call` helper as every other ops panel so the token
  * stays in memory and never becomes part of a URL.
  */
-export default function SupportPanel({ canAct, call }: { canAct: boolean; call: OpsCall }) {
+export default function SupportPanel({ canAct, call, restaurantId }: { canAct: boolean; call: OpsCall; restaurantId: string }) {
   const { toast } = useToast();
   const [filter, setFilter] = useState<Filter>("OPEN");
   const [threads, setThreads] = useState<OpsSupportThreadDto[]>([]);

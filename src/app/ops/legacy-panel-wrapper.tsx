@@ -26,9 +26,10 @@ interface LegacyPanelWrapperProps {
   panelId: PanelId | null;
   canAct: boolean;
   call: OpsCall;
+  restaurantId: string;
 }
 
-export function LegacyPanelWrapper({ panelId, canAct, call }: LegacyPanelWrapperProps) {
+export function LegacyPanelWrapper({ panelId, canAct, call, restaurantId }: LegacyPanelWrapperProps) {
   const panels = useMemo(
     () => [
       {
@@ -77,10 +78,10 @@ export function LegacyPanelWrapper({ panelId, canAct, call }: LegacyPanelWrapper
 
   const PanelComponent = panels.find((p) => p.id === panelId)?.component ?? OverviewPanel;
 
-  return <PanelComponent token="" canAct={canAct} call={call} />;
+  return <PanelComponent canAct={canAct} call={call} restaurantId={restaurantId} />;
 }
 
-function OverviewPanel({ canAct, call }: { canAct: boolean; call: OpsCall }) {
+function OverviewPanel({ canAct, call, restaurantId }: { canAct: boolean; call: OpsCall; restaurantId: string }) {
   return (
     <section className="glass rounded-3xl p-5 md:p-6">
       <h2 className="flex items-center gap-2 font-display text-base font-bold text-cream-50">
