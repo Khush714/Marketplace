@@ -24,6 +24,7 @@ import {
   X,
 } from "lucide-react";
 import SupportPanel from "@/app/ops/support-panel";
+import { FinancePanel } from "@/app/ops/finance-panel";
 import { cn } from "@/lib/domain";
 import { useToast } from "@/lib/toast";
 import type { ConnectionCodeDto, ConnectionDto } from "@/lib/types";
@@ -128,6 +129,7 @@ export default function OpsConsole({ open }: { open: boolean }) {
         <IntegrationAuditPanel canAct={canAct} call={call} />
         <TransferPanel canAct={canAct} call={call} />
       <WorkersPanel token={token} canAct={canAct} call={call} />
+        <FinancePanel token={token} canAct={canAct} call={call} />
 
       <Link
         href="/partner"
