@@ -230,11 +230,13 @@ function OwnerKeyGate({
       </p>
       <div className="mt-4 flex flex-col gap-2.5 sm:flex-row">
         <input
-          type="number"
+          type="text"
+          inputMode="numeric"
+          pattern="[0-9]*"
           value={restaurantId}
           autoComplete="off"
           spellCheck={false}
-          onChange={(e) => onSaveRestaurant(e.target.value.trim())}
+          onChange={(e) => onSaveRestaurant(e.target.value.replace(/\D/g, "").trim())}
           placeholder="Restaurant ID"
           aria-label="Restaurant ID"
           className="flex-1 rounded-xl border border-white/10 bg-black/30 px-3.5 py-2.5 font-mono text-sm text-cream-50 placeholder:text-cream-600 focus:border-ember-400/60 focus:outline-none"
