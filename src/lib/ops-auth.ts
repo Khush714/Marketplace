@@ -2,6 +2,7 @@ import "server-only";
 import { timingSafeEqual } from "node:crypto";
 import type { NextRequest } from "next/server";
 import { emitSecurityEvent } from "@/lib/security/security-events";
+import { verifyOwnerKey } from "@/lib/security/restaurant-auth";
 
 /**
  * Shared guard for the privileged operations surface: partner onboarding codes,
@@ -16,11 +17,18 @@ import { emitSecurityEvent } from "@/lib/security/security-events";
  *     ops endpoints are open, which is convenient for `npm run dev` and
  *     catastrophic on a deployed host: anyone could mint onboarding codes or
  *     trigger drains. In production a missing token denies everything instead.
- *   - Header-only. The token rides `x-ops-token`, never a query string, which
- *     would leak into logs, proxies and browser history.
+ *   - Header-only. Credentials ride headers, never a query string, which would
+ *     leak into logs, proxies and browser history.
+ *
+ * Two credentials are accepted:
+ *   1. `x-ops-token` — the legacy `POS_DELIVERY_OPS_TOKEN` bearer token.
+ *   2. `x-owner-key` + `x-restaurant-id` — an owner key verified against the
+ *     restaurant's stored key hash, scoping the call to that restaurant.
  */
 
 export const OPS_TOKEN_HEADER = "x-ops-token";
+export const OWNER_KEY_HEADER = "x-owner-key";
+export const RESTAURANT_ID_HEADER = "x-restaurant-id";
 
 /** The configured ops token, or "" when unset. */
 export function configuredOpsToken(): string {
@@ -39,40 +47,53 @@ function constantTimeEquals(a: string, b: string): boolean {
 }
 
 /**
- * Returns a 401 `Response` when the caller is not ops, or `null` when the
- * request may proceed. Production without a configured token always denies.
+ * Returns a 401 `Response` when the caller is not authorized, or `null` when
+ * the request may proceed. Accepts either the ops token or a valid owner key
+ * for the given restaurant. Production without a configured token always denies.
  */
-export function requireOpsToken(req: NextRequest): Response | null {
+export async function requireOpsToken(req: NextRequest): Promise<Response | null> {
   const expected = configuredOpsToken();
-  if (!expected) {
-    if (opsTokenOptional()) {
-      // Development's open surface: authorized, but only because nothing is
-      // configured. Emitted so an ops_login line in a dev log always means
-      // "no token stood between this request and the ops surface".
-      emitSecurityEvent("admin_login", { outcome: "success", reason: "open_surface" });
+
+  // Try ops token first
+  if (expected) {
+    const provided = (req.headers.get(OPS_TOKEN_HEADER) ?? "").trim();
+    if (provided && constantTimeEquals(provided, expected)) {
+      emitSecurityEvent("admin_login", { outcome: "success" });
       return null;
     }
-    emitSecurityEvent("admin_login", { outcome: "failure", reason: "not_configured" });
-    return Response.json(
-      {
-        ok: false,
-        error: "Ops access is not configured on this deployment",
-        code: "OPS_TOKEN_UNAVAILABLE",
-      },
-      { status: 503 },
-    );
+  } else if (opsTokenOptional()) {
+    // Development's open surface: authorized, but only because nothing is
+    // configured.
+    emitSecurityEvent("admin_login", { outcome: "success", reason: "open_surface" });
+    return null;
   }
-  const provided = (req.headers.get(OPS_TOKEN_HEADER) ?? "").trim();
-  if (!provided || !constantTimeEquals(provided, expected)) {
-    // The presented value is never logged — not even on a near-miss, which
-    // would leak a valid prefix. `reason` separates an absent header from a
-    // wrong one, which is the only distinction an operator needs.
-    emitSecurityEvent("admin_login", {
-      outcome: "failure",
-      reason: provided ? "token_mismatch" : "token_missing",
-    });
+
+  // Try owner key + restaurant ID
+  const ownerKey = (req.headers.get(OWNER_KEY_HEADER) ?? "").trim();
+  const restaurantIdStr = (req.headers.get(RESTAURANT_ID_HEADER) ?? "").trim();
+  if (ownerKey && restaurantIdStr) {
+    const restaurantId = Number(restaurantIdStr);
+    if (Number.isInteger(restaurantId) && restaurantId > 0) {
+      const ok = await verifyOwnerKey(restaurantId, ownerKey);
+      if (ok) {
+        emitSecurityEvent("admin_login", { outcome: "success", reason: "owner_key" });
+        return null;
+      }
+    }
+  }
+
+  // Failure handling
+  if (expected) {
+    emitSecurityEvent("admin_login", { outcome: "failure", reason: "token_mismatch" });
     return Response.json({ ok: false, error: "unauthorized" }, { status: 401 });
   }
-  emitSecurityEvent("admin_login", { outcome: "success" });
-  return null;
+  emitSecurityEvent("admin_login", { outcome: "failure", reason: "not_configured" });
+  return Response.json(
+    {
+      ok: false,
+      error: "Ops access is not configured on this deployment",
+      code: "OPS_TOKEN_UNAVAILABLE",
+    },
+    { status: 503 },
+  );
 }

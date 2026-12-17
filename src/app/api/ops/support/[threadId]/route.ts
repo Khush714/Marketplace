@@ -18,7 +18,7 @@ type Ctx = { params: Promise<{ threadId: string }> };
 export async function GET(req: NextRequest, ctx: Ctx) {
   const blocked = guardRead(req, "opsSupportRead");
   if (blocked) return blocked;
-  const rejected = requireOpsToken(req);
+  const rejected = await requireOpsToken(req);
   if (rejected) return rejected;
 
   const { threadId } = await ctx.params;
@@ -31,7 +31,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
 export async function POST(req: NextRequest, ctx: Ctx) {
   const blocked = await guardWrite(req, "opsSupportWrite");
   if (blocked) return blocked;
-  const rejected = requireOpsToken(req);
+  const rejected = await requireOpsToken(req);
   if (rejected) return rejected;
 
   const { threadId } = await ctx.params;
@@ -53,7 +53,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
 export async function PATCH(req: NextRequest, ctx: Ctx) {
   const blocked = await guardWrite(req, "opsSupportWrite");
   if (blocked) return blocked;
-  const rejected = requireOpsToken(req);
+  const rejected = await requireOpsToken(req);
   if (rejected) return rejected;
 
   const { threadId } = await ctx.params;

@@ -20,7 +20,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
   const throttled = guardRead(req, "opsCodeRead");
   if (throttled) return throttled;
 
-  const rejected = requireOpsToken(req);
+  const rejected = await requireOpsToken(req);
   if (rejected) return rejected;
 
   const { code } = await ctx.params;
@@ -49,7 +49,7 @@ export async function DELETE(req: NextRequest, ctx: Ctx) {
   const blocked = guardBudget(req, "opsCodeRevoke");
   if (blocked) return blocked;
 
-  const rejected = requireOpsToken(req);
+  const rejected = await requireOpsToken(req);
   if (rejected) return rejected;
 
   const { code } = await ctx.params;

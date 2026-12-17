@@ -25,7 +25,7 @@ export const runtime = "nodejs";
  * Ops-gated: it discloses where the POS lives and whether it is answering.
  */
 export async function GET(req: NextRequest) {
-  const rejected = requireOpsToken(req);
+  const rejected = await requireOpsToken(req);
   if (rejected) return rejected;
 
   const probe = await probePosBridge();
@@ -62,3 +62,4 @@ export async function GET(req: NextRequest) {
         }),
   });
 }
+

@@ -7,7 +7,7 @@ import { generateBatchesForProcessingDate } from "@/lib/settlement-batch-generat
  * Requires SETTLEMENT_BATCH_GENERATION_ENABLED or shadow=1 query param.
  */
 export async function POST(req: NextRequest) {
-  const denied = requireOpsToken(req);
+  const denied = await requireOpsToken(req);
   if (denied) return denied;
 
   const { processingDate, restaurantIds, shadow } = await req.json().catch(() => ({})) as {
@@ -29,3 +29,4 @@ export async function POST(req: NextRequest) {
     );
   }
 }
+

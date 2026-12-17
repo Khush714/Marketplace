@@ -17,7 +17,7 @@ function parseRestaurantId(raw: unknown): number | null {
 export async function GET(req: NextRequest) {
   const blocked = await guardRead(req, "opsLoyaltyRead");
   if (blocked) return blocked;
-  const rejected = requireOpsToken(req);
+  const rejected = await requireOpsToken(req);
   if (rejected) return rejected;
 
   const restaurantId = parseRestaurantId(new URL(req.url).searchParams.get("restaurant_id"));
@@ -36,7 +36,7 @@ export async function GET(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   const blocked = await guardWrite(req, "opsLoyaltyWrite");
   if (blocked) return blocked;
-  const rejected = requireOpsToken(req);
+  const rejected = await requireOpsToken(req);
   if (rejected) return rejected;
 
   const parsed = await readJsonBody(req);
@@ -59,3 +59,4 @@ export async function PATCH(req: NextRequest) {
   }, { program });
   return Response.json({ ok: true, program });
 }
+

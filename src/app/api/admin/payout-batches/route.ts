@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
  * Requires ops token (separated from Merchant App token).
  */
 export async function GET(req: NextRequest) {
-  const denied = requireOpsToken(req);
+  const denied = await requireOpsToken(req);
   if (denied) return denied;
 
   try {
@@ -86,3 +86,4 @@ export async function GET(req: NextRequest) {
     );
   }
 }
+

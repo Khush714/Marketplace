@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
  * restaurant. Requires ops token.
  */
 export async function GET(req: NextRequest) {
-  const denied = requireOpsToken(req);
+  const denied = await requireOpsToken(req);
   if (denied) return denied;
 
   const restaurantIdParam = req.nextUrl.searchParams.get("restaurantId");
@@ -35,7 +35,7 @@ export async function GET(req: NextRequest) {
  * Matches batches/instructions to provider confirmations.
  */
 export async function POST(req: NextRequest) {
-  const denied = requireOpsToken(req);
+  const denied = await requireOpsToken(req);
   if (denied) return denied;
 
   const restaurantIdParam = req.nextUrl.searchParams.get("restaurantId");
@@ -56,3 +56,4 @@ export async function POST(req: NextRequest) {
     );
   }
 }
+

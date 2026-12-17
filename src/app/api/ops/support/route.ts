@@ -16,10 +16,11 @@ export const dynamic = "force-dynamic";
 export async function GET(req: NextRequest) {
   const blocked = guardRead(req, "opsSupportRead");
   if (blocked) return blocked;
-  const rejected = requireOpsToken(req);
+  const rejected = await requireOpsToken(req);
   if (rejected) return rejected;
 
   const status = supportStatusFilter(req.nextUrl.searchParams.get("status"));
   const threads = await opsListSupportThreads(status);
   return Response.json({ ok: true, threads });
 }
+

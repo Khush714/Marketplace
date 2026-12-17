@@ -27,13 +27,13 @@ export const runtime = "nodejs";
  * the CURRENT key - by design, there is no self-service recovery path.
  */
 export async function GET(req: NextRequest) {
-  const rejected = requireOpsToken(req);
+  const rejected = await requireOpsToken(req);
   if (rejected) return rejected;
   return Response.json({ ok: true, listings: await listListingSetup() });
 }
 
 export async function POST(req: NextRequest) {
-  const rejected = requireOpsToken(req);
+  const rejected = await requireOpsToken(req);
   if (rejected) return rejected;
 
   let body: Record<string, unknown>;
@@ -77,3 +77,4 @@ export async function POST(req: NextRequest) {
     { status: 200 },
   );
 }
+

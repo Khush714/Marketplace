@@ -14,9 +14,10 @@ export const runtime = "nodejs";
  * token stays open for local dev, production without one denies outright.
  */
 export async function POST(req: NextRequest) {
-  const rejected = requireOpsToken(req);
+  const rejected = await requireOpsToken(req);
   if (rejected) return rejected;
 
   const summary = await processPendingPosDeliveries();
   return Response.json({ ok: true, ...summary });
 }
+

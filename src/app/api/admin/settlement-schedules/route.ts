@@ -3,7 +3,7 @@ import { requireOpsToken } from "@/lib/ops-auth";
 
 /** List all settlement schedules (admin view). */
 export async function GET(req: NextRequest) {
-  const denied = requireOpsToken(req);
+  const denied = await requireOpsToken(req);
   if (denied) return denied;
 
   try {
@@ -15,3 +15,4 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: false, error: "Unable to fetch schedules." }, { status: 500, headers: { "Cache-Control": "no-store" } });
   }
 }
+

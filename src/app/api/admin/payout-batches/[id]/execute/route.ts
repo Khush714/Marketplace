@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic";
  * the provider; provider confirmation (not API acceptance) marks PAID.
  */
 export async function POST(req: NextRequest, context: { params: Promise<{ id: string }> }) {
-  const denied = requireOpsToken(req);
+  const denied = await requireOpsToken(req);
   if (denied) return denied;
 
   const { id } = await context.params;

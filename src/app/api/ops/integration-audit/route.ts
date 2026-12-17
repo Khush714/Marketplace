@@ -28,7 +28,7 @@ export async function GET(req: NextRequest) {
   const blocked = guardRead(req, "auditRead");
   if (blocked) return blocked;
 
-  const denied = requireOpsToken(req);
+  const denied = await requireOpsToken(req);
   if (denied) return denied;
 
   const params = req.nextUrl.searchParams;
@@ -58,3 +58,4 @@ export async function GET(req: NextRequest) {
     { status: 200, headers: noStore },
   );
 }
+

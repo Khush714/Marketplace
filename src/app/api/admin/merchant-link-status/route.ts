@@ -7,7 +7,7 @@ import { requireOpsToken } from "@/lib/ops-auth";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-  const denied = requireOpsToken(req);
+  const denied = await requireOpsToken(req);
   if (denied) return denied;
 
   const url = new URL(req.url);

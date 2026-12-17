@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
  * listing that still holds it. Read-only; decisions go through POST.
  */
 export async function GET(req: NextRequest) {
-  const denied = requireOpsToken(req);
+  const denied = await requireOpsToken(req);
   if (denied) return denied;
 
   const status = (req.nextUrl.searchParams.get("status") ?? "pending")
@@ -37,7 +37,7 @@ export async function GET(req: NextRequest) {
  * someone else's listing, and the partner surface has no path here at all.
  */
 export async function POST(req: NextRequest) {
-  const denied = requireOpsToken(req);
+  const denied = await requireOpsToken(req);
   if (denied) return denied;
 
   let body: { request_id?: unknown; decision?: unknown; note?: unknown };
@@ -77,3 +77,4 @@ export async function POST(req: NextRequest) {
   }
   return Response.json(result);
 }
+

@@ -21,7 +21,7 @@ export const dynamic = "force-dynamic";
  * concern (issuing the owner-key capability).
  */
 export async function PATCH(req: NextRequest) {
-  const rejected = requireOpsToken(req);
+  const rejected = await requireOpsToken(req);
   if (rejected) return rejected;
 
   let body: { restaurant_id?: unknown; featured?: unknown };
@@ -51,3 +51,4 @@ export async function PATCH(req: NextRequest) {
 
   return Response.json({ ok: true, ...result.restaurant });
 }
+

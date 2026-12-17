@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
  * to change their settlement cycle (DAILY/T1/T2/WEEKLY) and approve or reject them.
  */
 export async function GET(req: NextRequest) {
-  const denied = requireOpsToken(req);
+  const denied = await requireOpsToken(req);
   if (denied) return denied;
 
   try {
@@ -53,3 +53,4 @@ export async function GET(req: NextRequest) {
     );
   }
 }
+

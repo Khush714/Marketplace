@@ -31,7 +31,7 @@ const REDEEM_WINDOW_MS = 10 * 60 * 1000;
  * why POST is rate-limited per caller.
  */
 export async function GET(req: NextRequest) {
-  const rejected = requireOpsToken(req);
+  const rejected = await requireOpsToken(req);
   if (rejected) return rejected;
   return Response.json({ connections: await listConnections() });
 }
@@ -111,3 +111,4 @@ export async function POST(req: NextRequest) {
   setSessionCookies(res, session, cookieShouldBeSecure(req));
   return res;
 }
+

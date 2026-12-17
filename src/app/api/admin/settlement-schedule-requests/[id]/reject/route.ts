@@ -7,7 +7,7 @@ type RouteContext = { params: Promise<{ id: string }> };
 
 /** Reject a schedule change request. */
 export async function POST(req: NextRequest, context: RouteContext) {
-  const denied = requireOpsToken(req);
+  const denied = await requireOpsToken(req);
   if (denied) return denied;
 
   const parsed = await readJsonBody(req);

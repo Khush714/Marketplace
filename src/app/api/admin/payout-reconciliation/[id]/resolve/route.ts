@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
  * Does not mutate money — only records the resolution.
  */
 export async function POST(req: NextRequest, context: { params: Promise<{ id: string }> }) {
-  const denied = requireOpsToken(req);
+  const denied = await requireOpsToken(req);
   if (denied) return denied;
 
   const { id } = await context.params;

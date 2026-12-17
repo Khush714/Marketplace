@@ -26,7 +26,7 @@ export async function GET(req: NextRequest) {
   const throttled = guardRead(req, "opsCodeList");
   if (throttled) return throttled;
 
-  const rejected = requireOpsToken(req);
+  const rejected = await requireOpsToken(req);
   if (rejected) return rejected;
   return Response.json({ codes: await listConnectionCodes() });
 }
@@ -35,7 +35,7 @@ export async function POST(req: NextRequest) {
   const blocked = await guardWrite(req, "opsCodeMint");
   if (blocked) return blocked;
 
-  const rejected = requireOpsToken(req);
+  const rejected = await requireOpsToken(req);
   if (rejected) return rejected;
 
   let days = 0;
@@ -59,3 +59,4 @@ export async function POST(req: NextRequest) {
   });
   return Response.json({ code }, { status: 201 });
 }
+

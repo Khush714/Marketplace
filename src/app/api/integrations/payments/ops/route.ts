@@ -15,7 +15,7 @@ export const runtime = "nodejs";
  * POS_DELIVERY_OPS_TOKEN is unset rather than leaving reconciliation open.
  */
 export async function POST(req: NextRequest) {
-  const rejected = requireOpsToken(req);
+  const rejected = await requireOpsToken(req);
   if (rejected) return rejected;
 
   const drive = { drain: true, reconcile: true, ...(await req.json().catch(() => ({}))) };

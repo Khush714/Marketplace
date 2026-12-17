@@ -9,7 +9,7 @@ export async function POST(
   req: NextRequest,
   context: { params: Promise<{ orderId: string }> },
 ) {
-  const denied = requireOpsToken(req);
+  const denied = await requireOpsToken(req);
   if (denied) return denied;
 
   const { orderId } = await context.params;
