@@ -35,14 +35,14 @@ import {
  */
 
 /** Namespaced and versioned, matching the `crave.*` convention used elsewhere. */
-export const CONSENT_STORAGE_KEY = "crave.consent.v3";
+export const CONSENT_STORAGE_KEY = "crave.consent.v5";
 
 /**
  * Bump when `CONSENT_CATEGORIES` changes in substance. A stored record carrying
  * an older version is read as no decision at all, so widening the list asks the
  * visitor again rather than inheriting consent they never gave to the new items.
  */
-export const CONSENT_VERSION = 3;
+export const CONSENT_VERSION = 5;
 
 export type ConsentChoice = "all" | "essential";
 
@@ -73,6 +73,9 @@ export const CONSENT_CATEGORIES: readonly ConsentCategory[] = [
       "codes for the orders you placed, so you can reopen them",
       // localStorage key: crave.inbox.v1 (see customer-notification-copy.ts).
       "a private inbox code for this browser, so order updates can be shown here without an account",
+      // localStorage keys: crave.referral.v1:<slug>, crave.referral.invite.v1:<slug>,
+      // crave.referral.reward.v1:<slug> (and the same three with :global).
+      "invite, claim and reward codes for this browser",
     ],
   },
   {

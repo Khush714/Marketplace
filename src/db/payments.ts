@@ -3,6 +3,7 @@ import { randomBytes, createHash } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { recordIntegrationAudit } from "@/db/queries";
+import { reverseLoyaltyEarn } from "@/db/loyalty";
 import { externalOrderIdFor } from "@/db/pos-delivery";
 import {
   marketplacePaymentEvents,
@@ -477,6 +478,11 @@ export async function applyProviderPaymentEvent(opts: {
       .values({ eventId, provider, eventType })
       .onConflictDoNothing({ target: marketplacePaymentEvents.eventId })
       .catch(() => {});
+  }
+
+  // Reverse loyalty earn on full refund: idempotent via order-scoped ledger key.
+  if (outcome.payment?.status === "REFUNDED" && outcome.outcome === "applied") {
+    await reverseLoyaltyEarn(outcome.orderId).catch(() => undefined);
   }
 
   return outcome;

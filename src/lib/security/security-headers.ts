@@ -4,6 +4,13 @@ import type { NextResponse } from "next/server";
 
 import { CSP_HEADER, contentSecurityPolicy } from "@/lib/edge-policy-core";
 
+function allowVercelLive(): boolean {
+  // Vercel Live (feedback/preview toolbar) is injected on Vercel preview/dev
+  // deployments, not production. Opt-in keeps production CSP unchanged.
+  const vercelEnv = process.env.VERCEL_ENV;
+  return vercelEnv === "preview" || vercelEnv === "development";
+}
+
 /**
  * Apply the standard security headers to a response.
  *
@@ -13,7 +20,10 @@ import { CSP_HEADER, contentSecurityPolicy } from "@/lib/edge-policy-core";
  * it itself after checking the request protocol.
  */
 export function withSecurityHeaders(res: NextResponse): NextResponse {
-  res.headers.set(CSP_HEADER, contentSecurityPolicy(process.env.NODE_ENV));
+  res.headers.set(
+    CSP_HEADER,
+    contentSecurityPolicy(process.env.NODE_ENV, { allowVercelLive: allowVercelLive() }),
+  );
   res.headers.set("X-Content-Type-Options", "nosniff");
   res.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
   res.headers.set("X-Frame-Options", "DENY");

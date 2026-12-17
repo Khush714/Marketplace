@@ -37,6 +37,8 @@ export type PublicOrder = Pick<
   | "feedback"
   | "createdAt"
   | "status"
+  | "loyaltyDiscountCents"
+  | "loyaltyPointsEarned"
 > & {
   /**
    * Set only by the two list endpoints (session history and token lookup),
@@ -82,6 +84,8 @@ export function toPublicOrder(o: OrderDto): PublicOrder {
     feedback: o.feedback,
     createdAt: o.createdAt,
     status: o.status,
+    loyaltyDiscountCents: o.loyaltyDiscountCents,
+    loyaltyPointsEarned: o.loyaltyPointsEarned,
   };
 }
 

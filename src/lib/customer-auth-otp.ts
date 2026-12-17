@@ -57,7 +57,7 @@ export function isCustomerAuthAvailable(): boolean {
   const secret = getCustomerOtpSecret();
   if (!secret) return false;
   if (process.env.NODE_ENV === "production") {
-    return isCustomerSmsConfigured() || isEmailConfigured() || onScreenOtpAllowed();
+    return isCustomerSmsConfigured() || onScreenOtpAllowed();
   }
   return true; // non-production: dev-stub delivery is allowed
 }
@@ -69,7 +69,7 @@ export function isCustomerAuthAvailable(): boolean {
 /** True when email OTP can operate in this environment. */
 export function isCustomerEmailAuthAvailable(): boolean {
   if (!getCustomerOtpSecret()) return false;
-  return isEmailConfigured() || onScreenOtpAllowed();
+  return isCustomerSmsConfigured() || onScreenOtpAllowed();
 }
 
 export function canExposeDevOtp(delivered: boolean): boolean {

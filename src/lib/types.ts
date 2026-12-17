@@ -232,6 +232,10 @@ export interface OrderDto {
   placeOfSupplyState: string | null;
   restaurantGstin: string | null;
   hsnSacCode: string;
+  /** Loyalty points redeemed (discount applied) on this order. */
+  loyaltyDiscountCents: number;
+  /** Loyalty points earned on this order (0 if not yet earned or not eligible). */
+  loyaltyPointsEarned: number;
 }
 
 export interface ConnectionCodeDto {

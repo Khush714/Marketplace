@@ -86,14 +86,11 @@ export default function GstSettingsClient() {
 
   // Load current config when session becomes signed-in
   useEffect(() => {
-    if (session.status === "signed-in") {
-      loadConfig();
-    }
-  }, [session.status]);
-
-  async function loadConfig() {
-    const res = await partnerFetch<{ ok: boolean; restaurant?: { gstRegistered: boolean; gstin: string | null; gstStateCode: string | null; gstRateBps: number; gstInclusive: boolean; hsnSacCode: string } }>("/api/partner/restaurant");
-    if (res.ok && res.restaurant) {
+    if (session.status !== "signed-in") return;
+    let cancelled = false;
+    (async () => {
+      const res = await partnerFetch<{ ok: boolean; restaurant?: { gstRegistered: boolean; gstin: string | null; gstStateCode: string | null; gstRateBps: number; gstInclusive: boolean; hsnSacCode: string } }>("/api/partner/restaurant");
+      if (cancelled || !res.ok || !res.restaurant) return;
       const r = res.restaurant;
       setConfig({
         gstRegistered: r.gstRegistered ?? false,
@@ -103,8 +100,11 @@ export default function GstSettingsClient() {
         gstInclusive: r.gstInclusive ?? false,
         hsnSacCode: r.hsnSacCode ?? "996331",
       });
-    }
-  }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [session.status]);
 
   async function handleSignIn(e: React.FormEvent) {
     e.preventDefault();
@@ -195,7 +195,7 @@ export default function GstSettingsClient() {
       </div>
 
       <p className="mt-2 text-sm leading-relaxed text-cream-400 mb-6">
-        Configure your restaurant's GST registration. This determines how tax is calculated on orders
+        Configure your restaurant&apos;s GST registration. This determines how tax is calculated on orders
         and what appears on customer invoices. Changes apply to new orders only — past invoices remain unchanged.
       </p>
 

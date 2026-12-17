@@ -1,7 +1,7 @@
 import "server-only";
-import { and, desc, eq, isNotNull, sql } from "drizzle-orm";
+import { and, desc, eq, isNotNull, notExists, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { merchantOffers, orders, restaurants } from "@/db/schema";
+import { merchantOffers, orders, restaurants, referralRewards } from "@/db/schema";
 import {
   offersForRestaurant,
   publicMerchantOfferDto,
@@ -107,6 +107,15 @@ function selectPublicOffers(restaurantId: number) {
       eq(merchantOffers.restaurantId, restaurantId),
       eq(merchantOffers.active, true),
       eq(merchantOffers.archived, false),
+      // Referral rewards are minted as merchant offers but must never appear
+      // in the public promotion feed — they are delivered only via in-app
+      // notification to the inviter's browser.
+      notExists(
+        db
+          .select({ id: referralRewards.id })
+          .from(referralRewards)
+          .where(eq(referralRewards.offerId, merchantOffers.id)),
+      ),
     ))
     .groupBy(merchantOffers.id)
     .orderBy(desc(merchantOffers.createdAt));
@@ -163,4 +172,37 @@ export async function findRedeemableMerchantOffer(restaurantId: number, code: st
     .groupBy(merchantOffers.id);
   const row = offersForRestaurant(rows, restaurantId)[0];
   return row ? { offer: row.offer, redemptions: Number(row.redemptions) } : null;
+}
+
+/** Find a global (scope: "global") merchant offer by code. Used for referral
+ * rewards and other marketplace-wide promotions that are not tied to a listing.
+ * Reward codes carry the `REF-` prefix and are never listed publicly. */
+export async function findGlobalMerchantOfferByCode(code: string) {
+  const rows = await db
+    .select({
+      offer: merchantOffers,
+      redemptions: sql<number>`count(${orders.id})::int`,
+    })
+    .from(merchantOffers)
+    .leftJoin(
+      orders,
+      and(
+        eq(orders.offerCode, merchantOffers.code),
+      ),
+    )
+    .where(and(
+      eq(merchantOffers.scope, "global"),
+      eq(merchantOffers.code, code),
+      eq(merchantOffers.active, true),
+      eq(merchantOffers.archived, false),
+    ))
+    .groupBy(merchantOffers.id);
+  const row = rows[0];
+  return row ? { offer: row.offer, redemptions: Number(row.redemptions ?? 0) } : null;
+}
+
+/** Scope guard shared by public offer lookups: only "restaurant"-scoped offers
+ * are visible on a listing page; global offers are resolved separately. */
+export function restaurantOfferScope(restaurantId: number) {
+  return eq(merchantOffers.scope, "restaurant");
 }

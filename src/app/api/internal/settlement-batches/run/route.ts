@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireOpsToken } from "@/lib/ops-auth";
 
 import { generateBatchesForProcessingDate } from "@/lib/settlement-batch-generator";
 
@@ -6,12 +7,8 @@ import { generateBatchesForProcessingDate } from "@/lib/settlement-batch-generat
  * Requires SETTLEMENT_BATCH_GENERATION_ENABLED or shadow=1 query param.
  */
 export async function POST(req: NextRequest) {
-  const expected = (process.env.ADMIN_API_SECRET ?? "").trim();
-  const supplied = req.headers.get("authorization") ?? "";
-  const token = supplied.startsWith("Bearer ") ? supplied.slice(7).trim() : "";
-  if (!expected || token !== expected) {
-    return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
-  }
+  const denied = requireOpsToken(req);
+  if (denied) return denied;
 
   const { processingDate, restaurantIds, shadow } = await req.json().catch(() => ({})) as {
     processingDate?: string; restaurantIds?: number[]; shadow?: boolean;

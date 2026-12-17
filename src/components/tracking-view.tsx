@@ -618,6 +618,11 @@ export function TrackingView({
               <p className="mt-1 text-sm leading-relaxed text-cream-400">
                 Hope it hits the spot. Rate your meal or fire up a reorder.
               </p>
+              {order.loyaltyPointsEarned > 0 && (
+                <p className="mt-1 text-sm text-mint-300">
+                  You earned {order.loyaltyPointsEarned} reward points.
+                </p>
+              )}
               {order.feedback?.feedbackAt && (
                 <div className="mt-3 rounded-2xl bg-white/[0.05] p-3 text-xs text-cream-400">
                   <div className="flex items-center gap-1 text-ember-300" aria-label={`${order.feedback.rating ?? 0} out of 5 stars`}>
@@ -699,6 +704,12 @@ export function TrackingView({
                 <div className="flex justify-between text-mint-400">
                   <dt>{order.offerCode ? `Offer ${order.offerCode}` : "Restaurant offer"}</dt>
                   <dd className="tabular-nums">−{formatINR(order.discountCents)}</dd>
+                </div>
+              )}
+              {order.loyaltyDiscountCents > 0 && (
+                <div className="flex justify-between text-mint-400">
+                  <dt>Reward points</dt>
+                  <dd className="tabular-nums">−{formatINR(order.loyaltyDiscountCents)}</dd>
                 </div>
               )}
               <div className="flex justify-between">

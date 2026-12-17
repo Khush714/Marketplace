@@ -16,3 +16,7 @@ _probe_*.cjs
 *.tsbuildinfo
 docs
 scripts/profiling
+
+src/app/api/admin/fix-menu-ids
+src/app/api/admin/run-migration
+src/app/api/admin/seed-production

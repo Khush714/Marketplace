@@ -9,6 +9,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { clearAllSavedInviteCodes } from "@/lib/referral-core";
 
 export interface CustomerAccount {
   id: number;
@@ -375,6 +376,8 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(
     async (opts?: { all?: boolean }): Promise<boolean> => {
+      // Forget the inviter's own invite capabilities on a shared browser.
+      clearAllSavedInviteCodes();
       try {
         const res = await accountFetch(`/api/customer/logout${opts?.all ? "?all=1" : ""}`, {
           method: "POST",

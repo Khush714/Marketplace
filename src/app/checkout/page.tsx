@@ -44,6 +44,7 @@ import {
 } from "@/lib/delivery-address";
 import { AnimatedPrice } from "@/components/motion-primitives";
 import { CustomerAuthDialog } from "@/components/customer-auth-dialog";
+import { RewardsCard } from "@/components/rewards-card";
 import { useReferrals } from "@/components/referral-ui";
 import { isReferralRewardCode } from "@/lib/referral-core";
 import { PaymentStage } from "@/components/payment-stage";
@@ -262,6 +263,8 @@ export default function CheckoutPage() {
   const [promoInput, setPromoInput] = useState("");
   /** A malformed typed code fails before a request; server refusals live in billState. */
   const [promoInputError, setPromoInputError] = useState<string | null>(null);
+  const [loyaltyPoints, setLoyaltyPoints] = useState(0);
+  const [appliedLoyalty, setAppliedLoyalty] = useState({ points: 0, discountCents: 0 });
   const [placed, setPlaced] = useState<PlacedOrder | null>(null);
   const [payTarget, setPayTarget] = useState<PaymentTarget | null>(null);
   const [redirectIn, setRedirectIn] = useState<number | null>(null);
@@ -716,6 +719,7 @@ export default function CheckoutPage() {
     profile.setIdentity(name.trim(), digits);
 
     try {
+      const inboxToken = ensureInboxToken();
       const res = await fetch("/api/orders", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -724,7 +728,7 @@ export default function CheckoutPage() {
           clientRequestId: placeRequestId,
           // Device-scoped inbox: this high-entropy token stays in localStorage;
           // the server stores only its SHA-256 hash on the order.
-          inboxToken: ensureInboxToken(),
+          inboxToken,
           items: cartLines(cart.items),
           addressLabel: selectedAddress?.label ?? "Home",
           addressText,
@@ -748,6 +752,8 @@ export default function CheckoutPage() {
           localityKey,
           // Used for GST place-of-supply (state) determination.
           deliveryPincode: selectedAddress?.pincode?.trim() || undefined,
+          // Customer-selected loyalty points to redeem on this order.
+          loyaltyPoints,
         }),
       });
       // Safari/WebKit throws a DOMException ("The string did not match the
@@ -1263,6 +1269,7 @@ export default function CheckoutPage() {
             totalCents={totalCents}
             subtotalCents={bill?.subtotalCents ?? activeSubtotalCents}
             discountCents={bill?.discountCents ?? 0}
+            loyaltyDiscountCents={appliedLoyalty.discountCents}
             deliveryFeeCents={bill?.deliveryFeeCents ?? estimate.deliveryFee}
             platformFeeCents={bill?.platformFeeCents ?? estimate.platformFee}
             tipCents={bill ? tipCents : 0}
@@ -1318,6 +1325,14 @@ export default function CheckoutPage() {
                 ))}
               </ul>
             }
+          />
+          <RewardsCard
+            restaurantSlug={cart.restaurantSlug}
+            signedIn={accountAuth.status === "signedIn"}
+            requestedPoints={loyaltyPoints}
+            onRequestedPoints={setLoyaltyPoints}
+            appliedPoints={appliedLoyalty.points}
+            appliedDiscountCents={appliedLoyalty.discountCents}
           />
           <PlaceOrderButton
             state={placeState}
@@ -1655,6 +1670,7 @@ function CheckoutSummary({
   totalCents,
   subtotalCents,
   discountCents,
+  loyaltyDiscountCents = 0,
   deliveryFeeCents,
   platformFeeCents,
   tipCents,
@@ -1678,6 +1694,7 @@ function CheckoutSummary({
   totalCents: number;
   subtotalCents: number;
   discountCents: number;
+  loyaltyDiscountCents?: number;
   deliveryFeeCents: number;
   platformFeeCents: number;
   tipCents: number;

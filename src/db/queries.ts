@@ -3,7 +3,8 @@ import { randomBytes } from "node:crypto";
 import { and, asc, desc, eq, gt, gte, ilike, inArray, isNotNull, isNull, lt, lte, ne, or, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { db } from "@/db";
 import { findRedeemableMerchantOffer } from "@/db/merchant-offers";
-import { claimRewardForOrder, findReferralRewardOfferForPreview, ReferralError } from "@/db/referral-service";
+import { attachReferralToOrder, claimRewardForOrder, findReferralRewardOfferForPreview, ReferralError } from "@/db/referral-service";
+import { spendLoyaltyPoints, previewRedemption } from "@/db/loyalty";
 import { isReferralRewardCode, type ReferralScope } from "@/lib/referral-core";
 import { publicRatingSql, publicRestaurantColumns } from "@/db/public-rating";
 import { externalOrderIdFor } from "@/db/pos-delivery";
@@ -451,6 +452,8 @@ function toOrderDto(o: typeof orders.$inferSelect, restaurantLocality = ""): Ord
     placeOfSupplyState: o.placeOfSupplyState,
     restaurantGstin: o.restaurantGstin,
     hsnSacCode: o.hsnSacCode,
+    loyaltyDiscountCents: o.loyaltyDiscountCents,
+    loyaltyPointsEarned: o.loyaltyPointsEarned,
   };
 }
 
@@ -3321,6 +3324,10 @@ export interface CreateOrderInput {
   scheduledFor?: string;
   /** Customer delivery pincode for GST place-of-supply determination. */
   deliveryPincode?: string;
+  /** Loyalty points the customer wants to redeem on this order. */
+  loyaltyPoints?: number;
+  /** Referral code claimed from a friend's invite link. */
+  referralCode?: string;
 }
 
 /** Linked modifier group + its available options, resolved per menu item. */
@@ -3370,6 +3377,8 @@ export async function computeBill(
       promo?: PublicMerchantOffer | null;
       promoCode?: string | null;
       referralReward?: { offerId: string; scope: ReferralScope };
+      /** Server-resolved loyalty discount preview; null when no points requested. */
+      loyalty: { points: number; discountCents: number } | null;
       lines: {
         menuItem: typeof menuItems.$inferSelect;
         quantity: number;
@@ -3526,6 +3535,20 @@ export async function computeBill(
   const bill = billFor(subtotal, r.offerPercent, r.offerMaxCents, applyOffer);
   const customerStateCode = extras.deliveryPincode ? stateCodeFromPincode(extras.deliveryPincode) : null;
   const gstReady = Boolean(r.gstRegistered && r.gstStateCode && (r.gstRateBps ?? 0) > 0);
+
+  // Loyalty preview: server-resolved discount, never trusted from client.
+  // postOfferCents is the subtotal minus the merchant offer discount — loyalty
+  // is computed on top of that, never stacked before it.
+  const postOfferCents = subtotal - bill.discountCents;
+  const loyalty =
+    extras.loyaltyPoints && extras.loyaltyPoints > 0 && extras.inboxHash
+      ? await previewRedemption({
+          restaurantId: r.id,
+          inboxHash: extras.inboxHash,
+          requestedPoints: extras.loyaltyPoints,
+          postOfferCents,
+        })
+      : null;
   const applyGst = (b: typeof bill) =>
     calculateGst(
       withTip(b, tip.tipCents),
@@ -3544,6 +3567,7 @@ export async function computeBill(
       lines,
       bill: applyGst(bill),
       dropped,
+      loyalty: loyalty ?? null,
     };
   }
 
@@ -3571,6 +3595,7 @@ export async function computeBill(
       lines,
       bill: applyGst(billWithMerchantOffer(bill, evaluated.discountCents)),
       dropped,
+      loyalty: loyalty ?? null,
     };
   }
 
@@ -3592,6 +3617,7 @@ export async function computeBill(
     lines,
     bill: applyGst(billWithMerchantOffer(bill, evaluated.discountCents)),
     dropped,
+    loyalty: loyalty ?? null,
   };
 }
 
@@ -3731,7 +3757,14 @@ export async function createOrder(
     input.items,
     input.applyOffer === true,
     input.promoCode,
-    { tipCents: input.tipCents, scheduledFor: input.scheduledFor, inboxHash: input.customerInboxHash ?? null, deliveryPincode: input.deliveryPincode },
+    {
+      tipCents: input.tipCents,
+      scheduledFor: input.scheduledFor,
+      inboxHash: input.customerInboxHash ?? null,
+      deliveryPincode: input.deliveryPincode,
+      loyaltyPoints: input.loyaltyPoints,
+      referralCode: input.referralCode,
+    },
   );
   if (!computed.ok) return { ok: false, error: computed.error, code: computed.code };
   const parsedTip = parseTipCents(input.tipCents);
@@ -3807,6 +3840,9 @@ export async function createOrder(
         if (!reserved) throw new StockUnavailable(m.name);
       }
 
+      // Snapshot the pre-loyalty bill for loyalty post-offer calculation.
+      const preLoyaltyBill = bill;
+
       const [row] = await tx
         .insert(orders)
         .values({
@@ -3830,6 +3866,8 @@ export async function createOrder(
         tipCents: parsedTip.tipCents,
         scheduledFor: input.scheduledFor ? new Date(input.scheduledFor) : null,
         totalCents: bill.totalCents,
+        loyaltyDiscountCents: 0,
+        loyaltyPointsEarned: 0,
         taxableValueCents: bill.taxableValueCents ?? (bill.subtotalCents - bill.discountCents + bill.deliveryFeeCents + bill.platformFeeCents + parsedTip.tipCents),
         cgstCents: bill.cgstCents ?? 0,
         sgstCents: bill.sgstCents ?? 0,
@@ -3860,6 +3898,15 @@ export async function createOrder(
           .set({ externalOrderId: externalOrderIdFor(row.id) })
           .where(eq(orders.id, row.id));
       }
+      // Attach referral attribution to the order (best-effort; never blocks checkout).
+      if (input.referralCode && input.customerInboxHash) {
+        await attachReferralToOrder(tx, {
+          restaurantId: r.id,
+          code: input.referralCode,
+          inboxHash: input.customerInboxHash,
+          orderId: row.id,
+        }).catch(() => undefined);
+      }
       if (computed.referralReward && computed.promoCode) {
         await claimRewardForOrder(tx, {
           restaurantId: r.id,
@@ -3869,6 +3916,27 @@ export async function createOrder(
           scope: computed.referralReward.scope,
           orderId: row.id,
         });
+      }
+      // Debit loyalty points inside the same transaction so a replayed checkout
+      // cannot double-spend. The dedupe key on the ledger makes this idempotent.
+      // Offer first, loyalty second: the base bill already carries the merchant
+      // discount when the wallet is debited.
+      if (input.loyaltyPoints && input.loyaltyPoints > 0 && input.customerInboxHash) {
+        const plan = await spendLoyaltyPoints(tx, {
+          restaurantId: r.id,
+          inboxHash: input.customerInboxHash,
+          orderId: row.id,
+          requestedPoints: input.loyaltyPoints,
+          postOfferCents: preLoyaltyBill.subtotalCents - preLoyaltyBill.discountCents,
+        });
+        // Apply the loyalty discount on top of the merchant offer discount.
+        await tx
+          .update(orders)
+          .set({
+            loyaltyDiscountCents: plan.discountCents,
+            totalCents: Math.max(0, preLoyaltyBill.totalCents + parsedTip.tipCents - plan.discountCents),
+          })
+          .where(eq(orders.id, row.id));
       }
       return row;
     });

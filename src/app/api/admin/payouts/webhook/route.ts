@@ -59,6 +59,11 @@ export async function POST(req: NextRequest) {
   else if (providerStatus === "processing") newStatus = "processing";
   else newStatus = providerStatus;
 
+  // Stable idempotency key: Razorpay webhook event id + provider payout id.
+  // Redeliveries of the same event must not duplicate ledger/paid writes.
+  const razorEventId = (payload as { id?: string })?.id ?? `${eventType}:${providerPayoutId}`;
+  const idempotencyKey = `webhook:${razorEventId}:${providerPayoutId}`;
+
   // Find the instruction by provider_payout_id.
   const [instruction] = await db
     .select()
@@ -80,7 +85,7 @@ export async function POST(req: NextRequest) {
       providerReference: providerPayoutId,
       actor: "system",
       reason: failureReason ? `Razorpay webhook: ${failureReason}` : `Razorpay webhook: ${eventType}`,
-      idempotencyKey: `webhook:${eventType}:${providerPayoutId}:${Date.now()}`,
+      idempotencyKey,
     });
 
     // If UTR is present and status is paid, ensure it's recorded.

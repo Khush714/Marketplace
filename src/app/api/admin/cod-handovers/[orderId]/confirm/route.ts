@@ -1,4 +1,5 @@
 ﻿import { NextRequest, NextResponse } from "next/server";
+import { readJsonBody } from "@/lib/abuse";
 import { requireOpsToken } from "@/lib/ops-auth";
 import { confirmCodCashHandover, CodHandoverError } from "@/lib/cod-cash-handover-service";
 
@@ -17,13 +18,11 @@ export async function POST(
     return NextResponse.json({ ok: false, error: "Invalid order ID." }, { status: 400 });
   }
 
-  const body = await req.json().catch(() => null);
-  if (!body || typeof body !== "object" || Array.isArray(body)) {
-    return NextResponse.json({ ok: false, error: "Invalid request body." }, { status: 400 });
-  }
+  const parsed = await readJsonBody(req);
+  if (!parsed.ok) return parsed.response;
 
-  const data = body as Record<string, unknown>;
-  if (typeof data.receivedBy !== "string") {
+  const body = parsed.body as Record<string, unknown>;
+  if (typeof body.receivedBy !== "string") {
     return NextResponse.json({ ok: false, error: "Recipient name is required." }, { status: 400 });
   }
 
@@ -31,9 +30,9 @@ export async function POST(
     const result = await confirmCodCashHandover({
       marketplaceOrderId: id,
       recipientType: "SAVOUR",
-      receivedBy: data.receivedBy,
-      receiptReference: typeof data.receiptReference === "string" ? data.receiptReference : null,
-      notes: typeof data.notes === "string" ? data.notes : null,
+      receivedBy: body.receivedBy,
+      receiptReference: typeof body.receiptReference === "string" ? body.receiptReference : null,
+      notes: typeof body.notes === "string" ? body.notes : null,
       actor: "ops",
     });
     return NextResponse.json({ ok: true, ...result }, { headers: { "Cache-Control": "no-store" } });

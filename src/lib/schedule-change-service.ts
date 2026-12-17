@@ -1,28 +1,23 @@
-import "server-only";
+﻿import "server-only";
 
+import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import {
+  settlementScheduleEvents,
   settlementScheduleRequests,
   settlementSchedules,
-  settlementScheduleEvents,
 } from "@/db/schema";
-import { eq, and, desc } from "drizzle-orm";
 import {
   normalizeSettlementCycle,
   scheduleChangeEffectiveDate,
   type SettlementCycle,
-  IST_OFFSET_MS,
 } from "@/lib/settlement-schedule";
 import { getCompleteProcessingCalendar, getRequiredSettlementPolicy } from "@/db/settlement-eligibility";
 
 /**
- * Schedule change service: auto-approves restaurant cycle-change requests
- * and applies them from the next eligible schedule boundary.
- *
- * Policy: Automatic schedule change approval. The request is approved
+ * Auto-approves eligible schedule change requests. The request is approved
  * immediately, but the new cycle takes effect only from the next eligible
- * boundary under the new cycle. Already-frozen or finalized batches are
- * never moved into another schedule.
+ * boundary under the new cycle. Frozen/finalized batches are never moved.
  */
 
 export type ScheduleChangeResult = {
@@ -35,49 +30,154 @@ export type ScheduleChangeResult = {
   reason: string;
 };
 
-/**
- * Auto-approve a pending schedule change request.
- *
- * Steps:
- * 1. Load the request and the current active schedule.
- * 2. Compute the effective date = next eligible boundary under the new cycle.
- * 3. Mark the request APPROVED.
- * 4. Activate a new schedule version effective at that date.
- * 5. Record the schedule event.
- * 6. Return the result.
- *
- * Idempotent: calling twice for the same request returns the same result
- * without creating a duplicate schedule version.
- */
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+async function loadBoundaryInput(cycle: SettlementCycle) {
+  const policy = await getRequiredSettlementPolicy(cycle);
+  const now = new Date();
+  const istNow = new Date(now.getTime() + 5 * 3_600_000 + 30 * 60_000);
+  const calendarFrom = new Date(Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), istNow.getUTCDate()));
+  const calendarTo = new Date(calendarFrom.getTime() + 365 * 86_400_000);
+  const processingCalendar = await getCompleteProcessingCalendar({
+    region: "IN",
+    processingRail: "upi_imps",
+    from: calendarFrom,
+    to: calendarTo,
+  });
+  return { policy, now, processingCalendar };
+}
+
+async function applyApprovedScheduleChange(tx: any, input: {
+  request: typeof settlementScheduleRequests.$inferSelect;
+  requestedCycle: SettlementCycle;
+  decidedBy: string;
+  decisionReason: string;
+  now: Date;
+  effectiveAt: Date;
+  weeklyDay: string | null;
+}): Promise<ScheduleChangeResult> {
+  const [currentSchedule] = await tx
+    .select()
+    .from(settlementSchedules)
+    .where(and(
+      eq(settlementSchedules.restaurantId, input.request.restaurantId),
+      eq(settlementSchedules.status, "active"),
+    ))
+    .orderBy(desc(settlementSchedules.version))
+    .limit(1);
+
+  const previousCycle = (currentSchedule?.cycle as SettlementCycle | null) ?? null;
+
+  await tx
+    .update(settlementScheduleRequests)
+    .set({
+      decision: "APPROVED",
+      decisionReason: input.decisionReason,
+      reviewedBy: input.decidedBy,
+      decidedAt: input.now,
+      requestedEffectiveAt: input.effectiveAt,
+    })
+    .where(eq(settlementScheduleRequests.id, input.request.id));
+
+  if (currentSchedule) {
+    await tx
+      .update(settlementSchedules)
+      .set({ status: "superseded", effectiveTo: input.effectiveAt, updatedAt: input.now })
+      .where(eq(settlementSchedules.id, currentSchedule.id));
+  }
+
+  const nextVersion = (currentSchedule?.version ?? 0) + 1;
+  const [newSchedule] = await tx
+    .insert(settlementSchedules)
+    .values({
+      restaurantId: input.request.restaurantId,
+      cycle: input.requestedCycle,
+      weeklyDay: input.weeklyDay ?? "FRIDAY",
+      status: "active",
+      version: nextVersion,
+      effectiveFrom: input.effectiveAt,
+      approvedBy: input.decidedBy,
+      createdAt: input.now,
+      updatedAt: input.now,
+    })
+    .returning({ id: settlementSchedules.id });
+
+  await tx.insert(settlementScheduleEvents).values({
+    restaurantId: input.request.restaurantId,
+    scheduleId: newSchedule?.id ?? currentSchedule?.id ?? null,
+    eventType: "SCHEDULE_CHANGE_APPROVED",
+    previousValues: {
+      cycle: previousCycle,
+      weeklyDay: currentSchedule?.weeklyDay ?? null,
+      effectiveFrom: currentSchedule?.effectiveFrom?.toISOString() ?? null,
+    },
+    newValues: {
+      cycle: input.requestedCycle,
+      weeklyDay: input.weeklyDay,
+      effectiveFrom: input.effectiveAt.toISOString(),
+      requestId: input.request.id,
+      version: nextVersion,
+    },
+    actor: input.decidedBy,
+    reason: input.decisionReason,
+    createdAt: input.now,
+  });
+
+  return {
+    requestId: input.request.id,
+    decision: "APPROVED",
+    effectiveAt: input.effectiveAt,
+    previousCycle,
+    newCycle: input.requestedCycle,
+    weeklyDay: input.weeklyDay,
+    reason: input.decisionReason,
+  };
+}
+
 export async function autoApproveScheduleChange(
   requestId: number,
+  decidedBy = "system:auto-approval",
 ): Promise<ScheduleChangeResult> {
+  const { } = { };
   return db.transaction(async (tx) => {
-    // Load the request.
     const [request] = await tx
       .select()
       .from(settlementScheduleRequests)
       .where(eq(settlementScheduleRequests.id, requestId))
       .limit(1);
-    if (!request) {
-      throw new Error(`Schedule change request ${requestId} not found.`);
-    }
-    if (request.decision !== "PENDING") {
-      if (request.decision !== "APPROVED") {
-        throw new Error(`Schedule change request is already ${request.decision}.`);
-      }
+    if (!request) throw new Error(`Schedule change request ${requestId} not found.`);
+
+    const requestedCycle = normalizeSettlementCycle(request.requestedCycle);
+    if (request.decision && request.decision !== "PENDING") {
       return {
         requestId: request.id,
-        decision: "APPROVED",
-        effectiveAt: request.requestedEffectiveAt ?? new Date(),
+        decision: request.decision === "APPROVED" ? "APPROVED" : "FAILED",
+        effectiveAt: request.requestedEffectiveAt ?? null,
         previousCycle: null,
-        newCycle: request.requestedCycle as SettlementCycle,
+        newCycle: requestedCycle,
         weeklyDay: request.requestedWeeklyDay ?? null,
-        reason: "Already approved.",
+        reason: `Request already ${request.decision.toLowerCase()}.`,
       };
     }
 
-    // Load the current active schedule.
+    const eligibility = asRecord(request.eligibilitySnapshot);
+    const eligibilityStatus = String(eligibility.status ?? "");
+    if (eligibilityStatus !== "eligible" && eligibilityStatus !== "eligible_with_limits") {
+      return {
+        requestId: request.id,
+        decision: "FAILED",
+        effectiveAt: null,
+        previousCycle: null,
+        newCycle: requestedCycle,
+        weeklyDay: request.requestedWeeklyDay ?? null,
+        reason: `Request is not auto-approvable (eligibility=${eligibilityStatus || "unknown"}).`,
+      };
+    }
+
     const [currentSchedule] = await tx
       .select()
       .from(settlementSchedules)
@@ -85,200 +185,134 @@ export async function autoApproveScheduleChange(
         eq(settlementSchedules.restaurantId, request.restaurantId),
         eq(settlementSchedules.status, "active"),
       ))
+      .orderBy(desc(settlementSchedules.version))
       .limit(1);
-
-    const previousCycle = currentSchedule
-      ? (currentSchedule.cycle as SettlementCycle)
-      : null;
-    const requestedCycle = normalizeSettlementCycle(request.requestedCycle);
-    const weeklyDay = request.requestedWeeklyDay ?? "FRIDAY";
-
-    // Require explicit calendar classifications for the next 365 days.
-    const now = new Date();
-    const istNow = new Date(now.getTime() + IST_OFFSET_MS);
-    const calendarFrom = new Date(Date.UTC(
-      istNow.getUTCFullYear(),
-      istNow.getUTCMonth(),
-      istNow.getUTCDate(),
-    ));
-    const calendarTo = new Date(calendarFrom.getTime() + 365 * 86_400_000);
-    const processingCalendar = await getCompleteProcessingCalendar({
-      region: "IN",
-      processingRail: "upi_imps",
-      from: calendarFrom,
-      to: calendarTo,
+    const previousCycle = (currentSchedule?.cycle as SettlementCycle | undefined) ?? requestedCycle;
+    const weeklyDay = requestedCycle === "WEEKLY" ? (request.requestedWeeklyDay ?? "FRIDAY") : null;
+    const { policy, now, processingCalendar } = await loadBoundaryInput(requestedCycle);
+    const effectiveAt = scheduleChangeEffectiveDate(now, previousCycle, requestedCycle, {
+      cutoffTime: policy.cutoffTime,
+      weeklyDay: weeklyDay ?? undefined,
+      processingCalendar,
     });
-    const policy = await getRequiredSettlementPolicy(requestedCycle);
 
-    // Compute effective date: next eligible boundary under the new cycle.
-    const effectiveAt = scheduleChangeEffectiveDate(
-      now,
-      previousCycle ?? requestedCycle,
+    return applyApprovedScheduleChange(tx, {
+      request,
       requestedCycle,
-      {
-        cutoffTime: policy.cutoffTime,
-        weeklyDay,
-        processingCalendar,
-      },
-    );
-
-    // Approve the request.
-    const [approved] = await tx
-      .update(settlementScheduleRequests)
-      .set({
-        decision: "APPROVED",
-        decisionReason: "Automatically approved per hybrid payout policy.",
-        reviewedBy: "system",
-        decidedAt: now,
-        requestedEffectiveAt: effectiveAt,
-      })
-      .where(eq(settlementScheduleRequests.id, requestId))
-      .returning();
-
-    // Always activate a schedule version. With no current schedule this
-    // creates the restaurant's initial version (version 1).
-    const newSchedule = await activateScheduleVersionInTx(tx, {
-      restaurantId: request.restaurantId,
-      cycle: requestedCycle,
-      weeklyDay,
-      effectiveFrom: effectiveAt,
-      previousScheduleId: currentSchedule?.id,
-      approvedBy: "system",
-      reason: `Schedule change request ${requestId}: ${previousCycle ?? "NONE"} to ${requestedCycle}`,
-    });
-
-    // Record the schedule change event.
-    await tx.insert(settlementScheduleEvents).values({
-      restaurantId: request.restaurantId,
-      scheduleId: newSchedule?.id ?? currentSchedule?.id ?? null,
-      eventType: "SCHEDULE_CHANGE_AUTO_APPROVED",
-      previousValues: {
-        cycle: previousCycle,
-        weeklyDay: currentSchedule?.weeklyDay ?? null,
-        effectiveFrom: currentSchedule?.effectiveFrom ?? null,
-      },
-      newValues: {
-        cycle: requestedCycle,
-        weeklyDay,
-        effectiveFrom: effectiveAt,
-        requestId: request.id,
-      },
-      actor: "system",
-      reason: "Automatic schedule change approval applied at next eligible boundary.",
-      createdAt: now,
-    });
-
-    return {
-      requestId: approved.id,
-      decision: "APPROVED",
+      decidedBy,
+      decisionReason: "Automatically approved. Applies from the next eligible schedule boundary.",
+      now,
       effectiveAt,
-      previousCycle,
-      newCycle: requestedCycle,
       weeklyDay,
-      reason: "Automatically approved; applies from next eligible boundary.",
-    };
+    });
   });
 }
 
-/**
- * Approve all pending schedule change requests for a restaurant.
- * Used by the scheduler worker on each processing day.
- */
-export async function autoApprovePendingRequests(
-  restaurantId?: number,
-): Promise<ScheduleChangeResult[]> {
+/** Admin can approve a pending request; effective date is still boundary-based unless an explicit future date is provided. */
+export async function adminApproveScheduleChange(input: {
+  requestId: number;
+  reviewedBy: string;
+  decisionReason?: string;
+  effectiveAt?: Date | null;
+}): Promise<ScheduleChangeResult> {
+  return db.transaction(async (tx) => {
+    const [request] = await tx
+      .select()
+      .from(settlementScheduleRequests)
+      .where(eq(settlementScheduleRequests.id, input.requestId))
+      .limit(1);
+    if (!request) throw new Error(`Schedule change request ${input.requestId} not found.`);
+
+    const requestedCycle = normalizeSettlementCycle(request.requestedCycle);
+    if (request.decision && request.decision !== "PENDING") {
+      return {
+        requestId: request.id,
+        decision: request.decision === "APPROVED" ? "APPROVED" : "FAILED",
+        effectiveAt: request.requestedEffectiveAt ?? null,
+        previousCycle: null,
+        newCycle: requestedCycle,
+        weeklyDay: request.requestedWeeklyDay ?? null,
+        reason: `Request already ${request.decision.toLowerCase()}.`,
+      };
+    }
+
+    const [currentSchedule] = await tx
+      .select()
+      .from(settlementSchedules)
+      .where(and(
+        eq(settlementSchedules.restaurantId, request.restaurantId),
+        eq(settlementSchedules.status, "active"),
+      ))
+      .orderBy(desc(settlementSchedules.version))
+      .limit(1);
+    const previousCycle = (currentSchedule?.cycle as SettlementCycle | undefined) ?? requestedCycle;
+    const weeklyDay = requestedCycle === "WEEKLY" ? (request.requestedWeeklyDay ?? "FRIDAY") : null;
+    const { policy, now, processingCalendar } = await loadBoundaryInput(requestedCycle);
+    const boundary = scheduleChangeEffectiveDate(now, previousCycle, requestedCycle, {
+      cutoffTime: policy.cutoffTime,
+      weeklyDay: weeklyDay ?? undefined,
+      processingCalendar,
+    });
+    const requestedEffective = input.effectiveAt && !Number.isNaN(input.effectiveAt.getTime()) ? input.effectiveAt : null;
+    const effectiveAt = requestedEffective && requestedEffective > boundary ? requestedEffective : boundary;
+
+    return applyApprovedScheduleChange(tx, {
+      request,
+      requestedCycle,
+      decidedBy: input.reviewedBy,
+      decisionReason: input.decisionReason ?? "Approved by admin. Applies from eligible schedule boundary.",
+      now,
+      effectiveAt,
+      weeklyDay,
+    });
+  });
+}
+
+export async function autoApprovePendingRequests(input?: {
+  limit?: number;
+  restaurantId?: number;
+}): Promise<{ processed: number; approved: number; skipped: number; results: ScheduleChangeResult[] }> {
+  const limit = Math.min(Math.max(input?.limit ?? 50, 1), 200);
   const conditions = [eq(settlementScheduleRequests.decision, "PENDING")];
-  if (restaurantId !== undefined) {
-    conditions.push(eq(settlementScheduleRequests.restaurantId, restaurantId));
+  if (typeof input?.restaurantId === "number") {
+    conditions.push(eq(settlementScheduleRequests.restaurantId, input.restaurantId));
   }
 
-  const requests = await db
-    .select()
+  const pending = await db
+    .select({ id: settlementScheduleRequests.id, eligibilitySnapshot: settlementScheduleRequests.eligibilitySnapshot })
     .from(settlementScheduleRequests)
     .where(and(...conditions))
-    .orderBy(settlementScheduleRequests.createdAt);
+    .orderBy(settlementScheduleRequests.createdAt)
+    .limit(limit);
 
   const results: ScheduleChangeResult[] = [];
-  for (const request of requests) {
+  let approved = 0;
+  let skipped = 0;
+  for (const row of pending) {
+    const eligibility = asRecord(row.eligibilitySnapshot);
+    const status = String(eligibility.status ?? "");
+    if (status !== "eligible" && status !== "eligible_with_limits") {
+      skipped++;
+      continue;
+    }
     try {
-      const result = await autoApproveScheduleChange(request.id);
+      const result = await autoApproveScheduleChange(row.id);
       results.push(result);
-    } catch (error) {
-      // One failed request must not block others.
+      if (result.decision === "APPROVED") approved++;
+      else skipped++;
+    } catch (err) {
+      skipped++;
       results.push({
-        requestId: request.id,
+        requestId: row.id,
         decision: "FAILED",
         effectiveAt: null,
         previousCycle: null,
-        newCycle: request.requestedCycle as SettlementCycle,
-        weeklyDay: request.requestedWeeklyDay ?? null,
-        reason: `Auto-approval failed: ${error instanceof Error ? error.message : "Unknown error"}`,
+        newCycle: "T1",
+        weeklyDay: null,
+        reason: err instanceof Error ? err.message : "Unknown error",
       });
     }
   }
-  return results;
-}
 
-async function activateScheduleVersionInTx(
-  tx: { update: typeof db.update; select: typeof db.select; insert: typeof db.insert },
-  input: {
-    restaurantId: number;
-    cycle: SettlementCycle;
-    weeklyDay: string;
-    effectiveFrom: Date;
-    previousScheduleId?: number;
-    approvedBy?: string;
-    reason?: string;
-  },
-): Promise<typeof settlementSchedules.$inferSelect> {
-  // Supersede the previous version when one exists.
-  if (input.previousScheduleId !== undefined) {
-    await tx
-      .update(settlementSchedules)
-      .set({ status: "superseded", effectiveTo: input.effectiveFrom, updatedAt: new Date() })
-      .where(eq(settlementSchedules.id, input.previousScheduleId));
-  }
-
-  // Fetch the latest version number.
-  const rows = await tx
-    .select({ version: settlementSchedules.version })
-    .from(settlementSchedules)
-    .where(eq(settlementSchedules.restaurantId, input.restaurantId))
-    .orderBy(desc(settlementSchedules.version))
-    .limit(1);
-  const nextVersion = (rows[0]?.version ?? 0) + 1;
-
-  const now = new Date();
-  const [row] = await tx
-    .insert(settlementSchedules)
-    .values({
-      restaurantId: input.restaurantId,
-      cycle: input.cycle,
-      weeklyDay: input.weeklyDay,
-      status: "active",
-      version: nextVersion,
-      effectiveFrom: input.effectiveFrom,
-      approvedBy: input.approvedBy ?? null,
-      createdAt: now,
-      updatedAt: now,
-    })
-    .returning();
-
-  await tx.insert(settlementScheduleEvents).values({
-    restaurantId: input.restaurantId,
-    scheduleId: row.id,
-    eventType: "SCHEDULE_ACTIVATED",
-    previousValues: null,
-    newValues: {
-      cycle: input.cycle,
-      weeklyDay: input.weeklyDay,
-      version: nextVersion,
-      effectiveFrom: input.effectiveFrom,
-    },
-    actor: input.approvedBy,
-    reason: input.reason ?? null,
-    createdAt: now,
-  });
-
-  return row;
+  return { processed: pending.length, approved, skipped, results };
 }

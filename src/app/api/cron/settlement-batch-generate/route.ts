@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { generateBatchesForProcessingDate } from "@/lib/settlement-batch-generator";
+import { autoApprovePendingRequests } from "@/lib/schedule-change-service";
 import { requireCronAuth } from "@/lib/cron-auth";
 import { isEnabled } from "@/lib/feature-flags";
 
@@ -31,6 +32,11 @@ async function run() {
       { headers: { "Cache-Control": "no-store" } },
     );
   }
+
+  // Apply eligible cycle-change requests before generation so boundaries are respected.
+  const scheduleChanges = isEnabled("SETTLEMENT_SCHEDULE_AUTOMATION_ENABLED")
+    ? await autoApprovePendingRequests({ limit: 100 })
+    : { processed: 0, approved: 0, skipped: 0, results: [] as const };
 
   // Use Asia/Kolkata "today" for the processing date so the daily cutoff and
   // weekly Friday logic align with the restaurant-facing schedule.
@@ -72,7 +78,7 @@ async function run() {
   });
 
   return NextResponse.json(
-    { ok: true, ...result, processingDate: processingDate.toISOString() },
+    { ok: true, scheduleChanges, ...result, processingDate: processingDate.toISOString() },
     { headers: { "Cache-Control": "no-store" } },
   );
 }

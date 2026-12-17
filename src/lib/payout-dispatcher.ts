@@ -75,7 +75,7 @@ export async function dispatchPayout(input: {
     .insert(marketplacePayoutInstructions)
     .values({
       restaurantId: input.restaurantId,
-      batchId: input.batchId as unknown as number,
+      batchId: input.batchId,
       payoutReference,
       idempotencyKey: input.idempotencyKey,
       amountPaise: input.amountPaise,
@@ -84,7 +84,7 @@ export async function dispatchPayout(input: {
       status: "created",
       createdAt: now,
       updatedAt: now,
-    } as any)
+    })
     .returning();
 
   await db.insert(marketplacePayoutEvents).values({
@@ -208,8 +208,15 @@ export async function initiatePayoutTransfer(input: {
         };
         providerPayoutId = typeof data.id === "string" && data.id ? data.id : null;
         providerStatus = typeof data.status === "string" ? data.status : "processing";
-        // Razorpay payout response may include utr directly.
+        // Razorpay payout response may include UTR directly. Record status once;
+        // recordPayoutStatus performs the paid completion path idempotently.
         if (data.utr) {
+          if (providerPayoutId) {
+            await db
+              .update(marketplacePayoutInstructions)
+              .set({ providerPayoutId, updatedAt: now })
+              .where(eq(marketplacePayoutInstructions.id, instruction.id));
+          }
           await recordPayoutStatus({
             payoutReference: input.payoutReference,
             previousStatus: instruction.status,
@@ -218,9 +225,8 @@ export async function initiatePayoutTransfer(input: {
             providerReference: providerPayoutId ?? undefined,
             actor: input.actor,
             reason: "UTR returned in provider payout response",
-            idempotencyKey: input.idempotencyKey,
+            idempotencyKey: `${input.idempotencyKey}:provider_paid`,
           });
-          await completePayout(input.payoutReference, data.utr, input.actor);
           return {
             payoutReference: instruction.payoutReference,
             idempotencyKey: instruction.idempotencyKey,
@@ -318,6 +324,18 @@ export async function recordPayoutStatus(input: {
     .set(updates)
     .where(eq(marketplacePayoutInstructions.id, instruction.id));
 
+  if (input.idempotencyKey) {
+    const [existingEvent] = await db
+      .select({ id: marketplacePayoutEvents.id })
+      .from(marketplacePayoutEvents)
+      .where(and(
+        eq(marketplacePayoutEvents.payoutId, instruction.id),
+        eq(marketplacePayoutEvents.idempotencyKey, input.idempotencyKey),
+      ))
+      .limit(1);
+    if (existingEvent) return;
+  }
+
   await db.insert(marketplacePayoutEvents).values({
     payoutId: instruction.id,
     eventType: "PAYOUT_STATUS_CHANGED",
@@ -346,6 +364,10 @@ export async function recordPayoutStatus(input: {
 /**
  * Internal: finalize a paid payout. Moves ledger processing -> paid, creates
  * reconciliation record, updates batch status to PAID.
+ *
+ * Idempotent: if the instruction is already "paid", the ledger and
+ * reconciliation writes are skipped so redelivered provider confirmations
+ * cannot duplicate money movements.
  */
 async function completePayout(
   payoutReference: string,
@@ -361,6 +383,9 @@ async function completePayout(
     .limit(1);
   if (!instruction) return;
 
+  // Already finalized: skip all side effects (idempotent replay guard).
+  if (instruction.status === "paid") return;
+
   // Bank UTR recorded from provider confirmation.
   if (utr) {
     await db
@@ -369,23 +394,32 @@ async function completePayout(
       .where(eq(marketplacePayoutInstructions.id, instruction.id));
   }
 
-  // Ledger: processing -> paid.
-  await db.insert(settlementLedgerEntries).values({
-    restaurantId: instruction.restaurantId,
-    entryType: "batch_paid",
-    debitAccount: "processing",
-    creditAccount: "paid",
-    amountPaise: instruction.amountPaise,
-    currency: instruction.currency,
-    referenceType: "payout",
-    referenceId: payoutReference,
-    balanceAfterPaise: null,
-    description: `Payout ${payoutReference} confirmed paid${utr ? ` (UTR: ${utr})` : ""}`,
-    idempotencyKey: `ledger:batch_paid:${payoutReference}:${now.getTime()}`,
-    createdBy: actor,
-    sourceSystem: "marketplace",
-    createdAt: now,
-  });
+  // Ledger: processing -> paid. Stable idempotency key so a retry of this
+  // function cannot insert a duplicate ledger row for the same payout.
+  const ledgerIdempotencyKey = `ledger:batch_paid:${payoutReference}`;
+  const [existingLedger] = await db
+    .select({ id: settlementLedgerEntries.id })
+    .from(settlementLedgerEntries)
+    .where(eq(settlementLedgerEntries.idempotencyKey, ledgerIdempotencyKey))
+    .limit(1);
+  if (!existingLedger) {
+    await db.insert(settlementLedgerEntries).values({
+      restaurantId: instruction.restaurantId,
+      entryType: "batch_paid",
+      debitAccount: "processing",
+      creditAccount: "paid",
+      amountPaise: instruction.amountPaise,
+      currency: instruction.currency,
+      referenceType: "payout",
+      referenceId: payoutReference,
+      balanceAfterPaise: null,
+      description: `Payout ${payoutReference} confirmed paid${utr ? ` (UTR: ${utr})` : ""}`,
+      idempotencyKey: ledgerIdempotencyKey,
+      createdBy: actor,
+      sourceSystem: "marketplace",
+      createdAt: now,
+    });
+  }
 
   // Update batch status to PAID if linked.
   if (instruction.batchId) {
@@ -410,19 +444,33 @@ async function completePayout(
     }
   }
 
-  // Reconciliation record: expected vs actual amount.
-  await db.insert(payoutReconciliation).values({
-    restaurantId: instruction.restaurantId,
-    batchId: instruction.batchId,
-    payoutInstructionId: instruction.id,
-    reconciliationDate: now.toISOString(),
-    expectedAmountPaise: instruction.amountPaise,
-    actualAmountPaise: instruction.amountPaise,
-    variancePaise: 0,
-    status: "matched",
-    createdAt: now,
-    updatedAt: now,
-  });
+  // Reconciliation record: expected vs actual amount. Idempotent: skip if a
+  // matched reconciliation already exists for this batch.
+  if (instruction.batchId) {
+    const [existingRecon] = await db
+      .select({ id: payoutReconciliation.id })
+      .from(payoutReconciliation)
+      .where(and(
+        eq(payoutReconciliation.batchId, instruction.batchId),
+        eq(payoutReconciliation.restaurantId, instruction.restaurantId),
+        eq(payoutReconciliation.status, "matched"),
+      ))
+      .limit(1);
+    if (!existingRecon) {
+      await db.insert(payoutReconciliation).values({
+        restaurantId: instruction.restaurantId,
+        batchId: instruction.batchId,
+        payoutInstructionId: instruction.id,
+        reconciliationDate: now.toISOString(),
+        expectedAmountPaise: instruction.amountPaise,
+        actualAmountPaise: instruction.amountPaise,
+        variancePaise: 0,
+        status: "matched",
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+  }
 
   await db.insert(financialAuditEvents).values({
     restaurantId: instruction.restaurantId,

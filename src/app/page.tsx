@@ -11,6 +11,7 @@ import { SectionHeader } from "@/components/atoms";
 import { getPublicPopularity } from "@/db/public-popularity";
 import { browseRestaurants, featuredRestaurants } from "@/db/queries";
 import { localityByKey, withLoc } from "@/lib/domain";
+import { ReferralLandingBanner } from "@/components/referral-ui";
 
 export const dynamic = "force-dynamic";
 
@@ -78,6 +79,8 @@ export default async function HomePage(props: { searchParams: Promise<HomeSearch
           ))}
         </div>
       </div>
+
+      <ReferralLandingBanner />
 
       <OfferStrip restaurants={offers} localityKey={locality.key} localityName={locality.name} />
 

@@ -14,6 +14,7 @@ import { getRestaurant, hasActiveIntegration, hasActiveMerchantAppLink } from "@
 import { cn, formatDistance, formatINR, formatK, isUnrated, priceSymbol, costForOneText } from "@/lib/domain";
 import { recentRestaurantFromDto } from "@/lib/recent-items";
 import { ORDERING_CLOSED_MESSAGE, orderingGateEnforced } from "@/lib/ordering-gate";
+import { ReferralLandingBanner } from "@/components/referral-ui";
 
 export const dynamic = "force-dynamic";
 
@@ -92,6 +93,7 @@ export default async function RestaurantPage(props: {
   return (
     <div className="pb-10">
       <RecentRestaurantRecorder restaurant={recentRestaurantFromDto(r)} />
+      <ReferralLandingBanner />
       {/* ------------------------------ hero ------------------------------ */}
       <section className="relative">
         <div className="relative h-60 overflow-hidden md:h-[380px]">

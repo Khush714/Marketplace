@@ -31,6 +31,7 @@ export async function generateBatchesForProcessingDate(input: {
 
   const processingDate = new Date(input.processingDate);
   const restaurantIds = input.restaurantIds ?? await listActiveSettlementRestaurantIds();
+  const dryRun = input.shadow === true;
 
   const results: { restaurantId: number; batchReference: string | null; status: string; error: string | null }[] = [];
   let generated = 0;
@@ -50,6 +51,7 @@ export async function generateBatchesForProcessingDate(input: {
         processingDate,
         cycle: schedule.cycle as SettlementCycle,
         weeklyDay: schedule.weeklyDay,
+        dryRun,
       });
 
       if (result.batch === null) {
@@ -60,7 +62,7 @@ export async function generateBatchesForProcessingDate(input: {
         results.push({
           restaurantId,
           batchReference: result.batch.reference,
-          status: input.shadow ? "shadow_preview" : result.batch.status,
+          status: dryRun ? "shadow_preview" : result.batch.status,
           error: null,
         });
       }

@@ -1,8 +1,13 @@
 import "server-only";
 
-import { and, desc, eq, gte, lte } from "drizzle-orm";
+import { and, desc, eq, gte, lte, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
+  marketplacePayoutInstructions,
+  marketplacePayments,
+  merchantPayoutAccounts,
+  payoutReconciliation,
+  restaurants,
   settlementCalendars,
   settlementEligibilityEvaluations,
   settlementPolicies,
@@ -129,6 +134,89 @@ export async function listEligibilityEvaluations(restaurantId: number, limit = 1
     evaluatedAt: row.evaluatedAt.toISOString(),
     nextReviewAt: row.nextReviewAt?.toISOString() ?? null,
   }));
+}
+
+/**
+ * Derive eligibility inputs from Marketplace-owned records. Cycle requests
+ * never accept verification, refund, risk or exception facts from the Merchant
+ * client: the client can assert a preference, not its own financial state.
+ */
+export async function loadEligibilityInputFromRecords(input: {
+  restaurantId: number;
+  requestedCycle: string;
+  sourceReferences: Record<string, unknown>;
+}) {
+  const now = new Date();
+  const [restaurant] = await db
+    .select({ isActive: restaurants.isActive, createdAt: restaurants.createdAt })
+    .from(restaurants)
+    .where(eq(restaurants.id, input.restaurantId))
+    .limit(1);
+  if (!restaurant) throw new Error("Restaurant not found for eligibility evaluation.");
+
+  const [account] = await db
+    .select({ status: merchantPayoutAccounts.status })
+    .from(merchantPayoutAccounts)
+    .where(eq(merchantPayoutAccounts.restaurantId, input.restaurantId))
+    .limit(1);
+
+  const paymentStats = await db
+    .select({
+      total: sql<number>`count(*)::int`,
+      refunded: sql<number>`count(*) filter (where ${marketplacePayments.refundedAmountCents} > 0)::int`,
+    })
+    .from(marketplacePayments)
+    .where(eq(marketplacePayments.restaurantId, input.restaurantId));
+
+  const baseline = paymentStats[0] ?? { total: 0, refunded: 0 };
+  const refundRateBps = baseline.total > 0
+    ? Math.round((baseline.refunded / baseline.total) * 10_000)
+    : 0;
+
+  const failedPayouts = await db
+    .select({ id: marketplacePayoutInstructions.id })
+    .from(marketplacePayoutInstructions)
+    .where(and(
+      eq(marketplacePayoutInstructions.restaurantId, input.restaurantId),
+      eq(marketplacePayoutInstructions.status, "failed"),
+    ))
+    .limit(2);
+
+  const exceptions = await db
+    .select({ id: payoutReconciliation.id })
+    .from(payoutReconciliation)
+    .where(and(
+      eq(payoutReconciliation.restaurantId, input.restaurantId),
+      eq(payoutReconciliation.status, "exception"),
+    ))
+    .limit(10);
+
+  const accountAgeDays = Math.max(
+    0,
+    Math.floor((now.getTime() - restaurant.createdAt.getTime()) / 86_400_000),
+  );
+
+  return {
+    restaurantId: input.restaurantId,
+    requestedCycle: input.requestedCycle,
+    accountVerified: account?.status === "verified",
+    accountActive: restaurant.isActive,
+    accountAgeDays,
+    refundRateBps,
+    unresolvedRefunds: baseline.refunded > 0,
+    criticalExceptions: exceptions.length,
+    repeatedPayoutFailures: failedPayouts.length > 1,
+    activeRiskHold: false,
+    adminRestricted: false,
+    sourceReferences: {
+      ...input.sourceReferences,
+      accountStatus: account?.status ?? "not_configured",
+      paymentCount: baseline.total,
+      refundedPaymentCount: baseline.refunded,
+      failedPayoutCount: failedPayouts.length,
+      criticalExceptionCount: exceptions.length,
+    },
+  };
 }
 
 /**

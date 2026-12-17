@@ -1,9 +1,9 @@
-import { NextRequest, NextResponse } from "next/server";
+﻿import { NextRequest, NextResponse } from "next/server";
 
 import { guardBudget, readJsonBody } from "@/lib/abuse";
 import { authenticateMerchantApp, unauthenticatedMerchantApp } from "@/lib/merchant-app-auth";
 import { createScheduleRequest, getActiveSchedule } from "@/db/settlement-schedules";
-import { evaluateAndRecordEligibility } from "@/db/settlement-eligibility";
+import { evaluateAndRecordEligibility, loadEligibilityInputFromRecords } from "@/db/settlement-eligibility";
 import { normalizeSettlementCycle } from "@/lib/settlement-schedule";
 import { randomBytes } from "node:crypto";
 
@@ -28,44 +28,43 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: "Invalid requested cycle." }, { status: 400 });
   }
 
-  const requestedWeeklyDay = typeof body.requestedWeeklyDay === "string" ? body.requestedWeeklyDay : undefined;
-  const requestedEffectiveAt = body.requestedEffectiveAt ? new Date(body.requestedEffectiveAt as string) : undefined;
-  const requestedBy = typeof body.requestedBy === "string" ? body.requestedBy : "merchant";
-  const reason = typeof body.reason === "string" ? body.reason : undefined;
+  // Never accept eligibility/risk/refund/verification facts from the client.
+  // The client may request a cycle; Marketplace derives the facts itself.
+  const reason = typeof body.reason === "string" ? body.reason.trim().slice(0, 240) : undefined;
+  const requestedWeeklyDay = requestedCycle === "WEEKLY"
+    ? (typeof body.weeklyDay === "string" ? body.weeklyDay.trim().toUpperCase().slice(0, 3) : "FRI")
+    : undefined;
+  const requestedEffectiveAt = body.requestedEffectiveAt ? new Date(String(body.requestedEffectiveAt)) : undefined;
   const idempotencyKey = `req_${randomBytes(12).toString("hex")}`;
 
   try {
-    // Evaluate eligibility first.
-    const eligibility = await evaluateAndRecordEligibility({
+    const eligibilityInput = await loadEligibilityInputFromRecords({
       restaurantId: auth.restaurantId,
       requestedCycle,
-      accountVerified: Boolean(body.accountVerified),
-      accountActive: Boolean(body.accountActive),
-      accountAgeDays: typeof body.accountAgeDays === "number" ? body.accountAgeDays : 0,
-      refundRateBps: typeof body.refundRateBps === "number" ? body.refundRateBps : 0,
-      unresolvedRefunds: Boolean(body.unresolvedRefunds),
-      criticalExceptions: typeof body.criticalExceptions === "number" ? body.criticalExceptions : 0,
-      repeatedPayoutFailures: Boolean(body.repeatedPayoutFailures),
-      activeRiskHold: Boolean(body.activeRiskHold),
-      adminRestricted: Boolean(body.adminRestricted),
-      sourceReferences: { businessId: auth.businessId, requestedBy },
+      sourceReferences: {
+        businessId: auth.businessId,
+        requestedBy: "merchant",
+        reason: reason ?? null,
+        requestedWeeklyDay: requestedWeeklyDay ?? null,
+      },
     });
+    const eligibility = await evaluateAndRecordEligibility(eligibilityInput);
 
-    // Record the request regardless of eligibility; decision is made by admin/auto-approval.
     const schedule = await getActiveSchedule(auth.restaurantId);
     const request = await createScheduleRequest({
       restaurantId: auth.restaurantId,
       currentScheduleId: schedule?.id ?? null,
       requestedCycle,
       requestedWeeklyDay,
-      requestedEffectiveAt,
-      requestedBy,
+      requestedEffectiveAt: requestedEffectiveAt && !Number.isNaN(requestedEffectiveAt.getTime()) ? requestedEffectiveAt : undefined,
+      requestedBy: "merchant",
       reason,
       idempotencyKey,
       eligibilitySnapshot: {
         status: eligibility.status,
         reasonCodes: eligibility.reasonCodes,
         policyVersion: eligibility.policyVersion,
+        nextReviewAt: eligibility.nextReviewAt?.toISOString() ?? null,
       },
       policyVersion: eligibility.policyVersion,
     });
@@ -80,7 +79,7 @@ export async function POST(req: NextRequest) {
           status: eligibility.status,
           reasonCodes: eligibility.reasonCodes,
           policyVersion: eligibility.policyVersion,
-          nextReviewAt: eligibility.nextReviewAt,
+          nextReviewAt: eligibility.nextReviewAt?.toISOString() ?? null,
         },
         effectiveAt: request.requestedEffectiveAt,
       },

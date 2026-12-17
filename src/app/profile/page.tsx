@@ -39,6 +39,7 @@ import { useProfile } from "@/lib/profile";
 import { useToast } from "@/lib/toast";
 import type { RestaurantDto } from "@/lib/types";
 import { CustomerAuthDialog } from "@/components/customer-auth-dialog";
+import { ReferralProfileBanner } from "@/components/referral-ui";
 
 interface AccountAddress {
   id: string;
@@ -356,6 +357,7 @@ export default function ProfilePage() {
 
   return (
     <div className="mx-auto max-w-4xl px-4 pb-12 pt-6 md:mx-0 md:max-w-none md:px-6 md:pt-9">
+      <ReferralProfileBanner />
       <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-ember-400">Account</p>
       <h1 className="mt-1.5 font-display text-3xl font-bold tracking-tight text-cream-50 md:text-4xl">Profile</h1>
 

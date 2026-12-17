@@ -88,23 +88,31 @@ export const CSP_HEADER = "Content-Security-Policy";
  *
  * @param nodeEnv Development builds keep `'unsafe-eval'` for the dev server's
  * eval-based tooling; a production build never serves it.
+ * @param options.allowVercelLive Vercel preview/dev deployments inject the
+ * Vercel Live feedback toolbar (https://vercel.live). It is opt-in so production
+ * CSP stays as tight as before unless the deployment explicitly needs it.
  */
-export function contentSecurityPolicy(nodeEnv?: string): string {
+export function contentSecurityPolicy(
+  nodeEnv?: string,
+  options?: { allowVercelLive?: boolean },
+): string {
+  const vercelLive = options?.allowVercelLive ?? false;
   const scriptSrc = [
     "'self'",
     "'unsafe-inline'",
     ...(nodeEnv === "production" ? [] : ["'unsafe-eval'"]),
     "https://checkout.razorpay.com",
+    ...(vercelLive ? ["https://vercel.live"] : []),
   ].join(" ");
 
   return [
     "default-src 'self'",
     `script-src ${scriptSrc}`,
-    "style-src 'self' 'unsafe-inline'",
+    `style-src 'self' 'unsafe-inline'${vercelLive ? " https://vercel.live" : ""}`,
     "img-src 'self' data: blob: https:",
     "font-src 'self' data:",
-    "connect-src 'self' https://razorpay.com https://*.razorpay.com https://nominatim.openstreetmap.org",
-    "frame-src 'self' https://checkout.razorpay.com https://api.razorpay.com https://*.razorpay.com",
+    `connect-src 'self' https://razorpay.com https://*.razorpay.com https://nominatim.openstreetmap.org${vercelLive ? " https://vercel.live wss://*.pusher.com https://*.pusher.com" : ""}`,
+    `frame-src 'self' https://checkout.razorpay.com https://api.razorpay.com https://*.razorpay.com${vercelLive ? " https://vercel.live" : ""}`,
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",

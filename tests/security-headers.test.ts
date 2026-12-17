@@ -128,11 +128,23 @@ test("the policy is one header, semicolon-terminated and parseable", () => {
 
 /* ------------------------------- wiring ----------------------------------- */
 
+test("vercel live is only allowed for opted-in preview/dev deployments", () => {
+  const preview = contentSecurityPolicy("production", { allowVercelLive: true });
+  const prod = contentSecurityPolicy("production", { allowVercelLive: false });
+  assert.match(directive(preview, "script-src") ?? "", /https:\/\/vercel\.live/);
+  assert.match(directive(preview, "connect-src") ?? "", /https:\/\/vercel\.live/);
+  assert.match(directive(preview, "frame-src") ?? "", /https:\/\/vercel\.live/);
+  assert.doesNotMatch(directive(prod, "script-src") ?? "", /vercel\.live/);
+  assert.doesNotMatch(directive(prod, "connect-src") ?? "", /vercel\.live/);
+  assert.doesNotMatch(directive(prod, "frame-src") ?? "", /vercel\.live/);
+});
+
 test("the header helper sets the full set, CSP first", () => {
   const source = readSource("src/lib/security/security-headers.ts");
   assert.match(source, new RegExp(`${CSP_HEADER}|CSP_HEADER`));
-  assert.match(source, /contentSecurityPolicy\(process\.env\.NODE_ENV\)/, "the policy is built per runtime");
-  const cspAt = source.indexOf("res.headers.set(CSP_HEADER");
+  assert.match(source, /contentSecurityPolicy\(process\.env\.NODE_ENV,\s*\{\s*allowVercelLive:\s*allowVercelLive\(\)\s*\}\)/, "the policy is built per runtime and only opens vercel.live when opted in");
+  assert.match(source, /process\.env\.VERCEL_ENV/, "vercel.live gating is tied to Vercel deployment env");
+  const cspAt = source.indexOf("CSP_HEADER");
   const nosniffAt = source.indexOf('"X-Content-Type-Options"');
   assert.ok(cspAt >= 0 && nosniffAt > cspAt, "the policy must be the first header set");
   assert.match(source, /res\.headers\.set\("X-Content-Type-Options", "nosniff"\)/);

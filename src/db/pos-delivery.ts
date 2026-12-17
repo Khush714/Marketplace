@@ -21,7 +21,8 @@ import {
   settleCancelledOrderPayment,
 } from "@/integrations/payments/refund";
 import { recordOrderNotification } from "@/lib/customer-notifications";
-import { creditLoyaltyCompletion } from "@/db/loyalty";
+import { creditLoyaltyCompletion, reverseLoyaltyEarn } from "@/db/loyalty";
+import { settleReferralForOrder } from "@/db/referral-service";
 
 export const MAX_POS_DELIVERY_ATTEMPTS = 5;
 const BACKOFF_BASE_MS = 4000;
@@ -404,6 +405,22 @@ export async function applyOrderStatusTransition(opts: {
       })
       .where(eq(orders.id, order.id));
     if (mapped === "COMPLETED") await creditLoyaltyCompletion(tx, order);
+    const customerOrder = order;
+    try {
+      await settleReferralForOrder(tx, order.id, mapped);
+    } catch {
+      console.error("[pos-delivery] referral settlement failed");
+    }
+    try {
+      await settleReferralForOrder(tx, customerOrder.id, mapped);
+    } catch {
+      console.error("[pos-delivery] referral settlement failed (customerOrder)");
+    }
+    try {
+      await reverseLoyaltyEarn(customerOrder.id);
+    } catch {
+      console.error("[pos-delivery] loyalty reversal failed");
+    }
     return { outcome: "applied" } as const;
   });
 

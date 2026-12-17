@@ -6,8 +6,22 @@ import { createHash } from "node:crypto";
  * from a settlement snapshot, so a preview can be revalidated before approval.
  */
 
-export const PAYOUT_CYCLES = ["weekly", "fortnightly", "monthly"] as const;
+// Canonical settlement cycles are the source of truth (DAILY/T1/T2/WEEKLY).
+// Legacy values (weekly/fortnightly/monthly) are accepted for backward
+// compatibility and normalized to canonical cycles.
+export const PAYOUT_CYCLES = ["DAILY", "T1", "T2", "WEEKLY"] as const;
 export type PayoutCycle = (typeof PAYOUT_CYCLES)[number];
+
+const LEGACY_PAYOUT_CYCLE_MAP: Record<string, PayoutCycle> = {
+  weekly: "WEEKLY",
+  fortnightly: "WEEKLY",
+  monthly: "WEEKLY",
+  daily: "DAILY",
+  t1: "T1",
+  "t+1": "T1",
+  t2: "T2",
+  "t+2": "T2",
+};
 
 export const PAYOUT_BATCH_STATUSES = [
   "DRAFT",
@@ -56,11 +70,13 @@ export class PayoutNotFoundError extends Error {
 
 export function normalizePayoutCycle(value: unknown): PayoutCycle {
   if (typeof value !== "string") throw new PayoutInputError("Choose a payout cycle.");
-  const cycle = value.trim().toLowerCase();
-  if (!PAYOUT_CYCLES.includes(cycle as PayoutCycle)) {
-    throw new PayoutInputError("Unsupported payout cycle.");
-  }
-  return cycle as PayoutCycle;
+  const raw = value.trim();
+  if (!raw) throw new PayoutInputError("Choose a payout cycle.");
+  const upper = raw.toUpperCase() as PayoutCycle;
+  if (PAYOUT_CYCLES.includes(upper)) return upper;
+  const legacy = LEGACY_PAYOUT_CYCLE_MAP[raw.toLowerCase()];
+  if (legacy) return legacy;
+  throw new PayoutInputError("Unsupported payout cycle.");
 }
 
 export function normalizePayoutEnabled(value: unknown, fallback = true): boolean {
@@ -108,17 +124,15 @@ export function payoutCycleWindow(cycle: PayoutCycle, now = new Date()): PayoutW
   let periodStart: number;
   let periodEnd: number;
 
-  if (cycle === "weekly") {
+  if (cycle === "WEEKLY") {
     periodEnd = currentMonday(now);
     periodStart = periodEnd - 7 * DAY_MS;
-  } else if (cycle === "fortnightly") {
-    const monday = currentMonday(now);
-    const index = Math.floor((monday - FORTNIGHT_ANCHOR_MS) / (14 * DAY_MS));
-    periodEnd = FORTNIGHT_ANCHOR_MS + index * 14 * DAY_MS;
-    periodStart = periodEnd - 14 * DAY_MS;
   } else {
-    periodEnd = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
-    periodStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1);
+    // DAILY/T1/T2 use the last fully closed UTC day as a deterministic window.
+    // The authoritative settlement scheduling (cutoff/calendar/cycle offsets)
+    // lives in settlement-schedule + settlement batch generation.
+    periodEnd = startOfUtcDay(now);
+    periodStart = periodEnd - DAY_MS;
   }
 
   const start = new Date(periodStart);

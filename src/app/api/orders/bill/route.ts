@@ -107,7 +107,7 @@ export async function POST(req: NextRequest) {
   }
   
   const inboxToken = isInboxToken(body?.inboxToken) ? body.inboxToken : null;
-  const inboxHash = inboxToken ? hashInboxToken(inboxToken) : null;
+  const inboxHash = inboxToken ? hashInboxToken(String(body.inboxToken)) : null;
 
   const result = await computeBill(
     restaurantSlug,
@@ -120,7 +120,7 @@ export async function POST(req: NextRequest) {
       inboxHash, 
       loyaltyPoints: loyaltyPoints ?? 0,
       deliveryPincode: typeof body.deliveryPincode === "string" ? body.deliveryPincode : undefined,
-      referralCode: referralCode || undefined,
+      ...(referralCode ? { referralCode } : {}),
     },
   );
   if (!result.ok) {
@@ -139,6 +139,7 @@ export async function POST(req: NextRequest) {
     dropped: result.dropped,
     offer: result.offer,
     offerAvailable: result.offerAvailable,
+    loyalty: result.loyalty,
     promo: result.promo ?? null,
     promoCode: result.promoCode ?? null,
   });

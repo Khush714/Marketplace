@@ -1,20 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireOpsToken } from "@/lib/ops-auth";
 
 /** List all settlement schedules (admin view). */
 export async function GET(req: NextRequest) {
-  // Admin auth: simple bearer token check against ADMIN_API_SECRET.
-  const expected = (process.env.ADMIN_API_SECRET ?? "").trim();
-  const supplied = req.headers.get("authorization") ?? "";
-  const token = supplied.startsWith("Bearer ") ? supplied.slice(7).trim() : "";
-  if (!expected || !token || token.length !== expected.length || !globalThis.crypto?.subtle) {
-    // Fallback to simple comparison when subtle is unavailable.
-    if (!expected || token !== expected) {
-      return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
-    }
-  }
-  if (expected && token !== expected) {
-    return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
-  }
+  const denied = requireOpsToken(req);
+  if (denied) return denied;
 
   try {
     const { getActiveSchedule } = await import("@/db/settlement-schedules");

@@ -49,24 +49,28 @@ function reasons(preview: ReturnType<typeof buildPayoutPreview>): Record<string,
 }
 
 test("weekly payouts price the last fully closed Monday-to-Monday window", () => {
-  const window = payoutCycleWindow("weekly", new Date("2026-11-18T14:00:00.000Z"));
+  const window = payoutCycleWindow("WEEKLY", new Date("2026-11-18T14:00:00.000Z"));
   assert.equal(window.periodStart.toISOString(), "2026-11-09T00:00:00.000Z");
   assert.equal(window.periodEnd.toISOString(), "2026-11-16T00:00:00.000Z");
-  assert.equal(window.idempotencyKey, "weekly:2026-11-09");
+  assert.equal(window.idempotencyKey, "WEEKLY:2026-11-09");
 });
 
-test("monthly payouts never span into the current calendar month", () => {
-  const window = payoutCycleWindow("monthly", new Date("2026-11-18T14:00:00.000Z"));
-  assert.equal(window.periodStart.toISOString(), "2026-10-01T00:00:00.000Z");
-  assert.equal(window.periodEnd.toISOString(), "2026-11-01T00:00:00.000Z");
+test("daily/T+ cycles use the last fully closed UTC day window", () => {
+  const window = payoutCycleWindow("T1", new Date("2026-11-18T14:00:00.000Z"));
+  assert.equal(window.periodStart.toISOString(), "2026-11-17T00:00:00.000Z");
+  assert.equal(window.periodEnd.toISOString(), "2026-11-18T00:00:00.000Z");
+  assert.equal(window.idempotencyKey, "T1:2026-11-17");
 });
 
-test("fortnightly cycles are distinct from weekly and biweekly aliases", () => {
-  assert.equal(normalizePayoutCycle("weekly"), "weekly");
-  assert.equal(normalizePayoutCycle("FORTNIGHTLY"), "fortnightly");
-  assert.equal(normalizePayoutCycle("monthly"), "monthly");
+test("legacy payout cycle aliases normalize to canonical settlement cycles", () => {
+  assert.equal(normalizePayoutCycle("weekly"), "WEEKLY");
+  assert.equal(normalizePayoutCycle("FORTNIGHTLY"), "WEEKLY");
+  assert.equal(normalizePayoutCycle("monthly"), "WEEKLY");
+  assert.equal(normalizePayoutCycle("daily"), "DAILY");
+  assert.equal(normalizePayoutCycle("t1"), "T1");
+  assert.equal(normalizePayoutCycle("T+2"), "T2");
   assert.throws(() => normalizePayoutCycle("biweekly"), PayoutInputError);
-  assert.throws(() => normalizePayoutCycle("daily"), PayoutInputError);
+  assert.throws(() => normalizePayoutCycle("hourly"), PayoutInputError);
 });
 
 test("approval identifiers cannot be smuggled through as arbitrary strings", () => {
@@ -189,12 +193,17 @@ test("the Merchant payout routes are authenticated, budgeted, dynamic and read-o
   }
   assert.doesNotMatch(feed, /export async function (POST|PUT|PATCH|DELETE)/);
   assert.doesNotMatch(preview, /export async function (POST|PUT|PATCH|DELETE)/);
-  assert.match(settings, /guardBudget\(req, "merchantServiceWrite"\)/);
-  assert.match(settings, /readJsonBody\(req\)/);
-  assert.match(settings, /normalizePayoutCycle\(body\.cycle\)/);
+  // Settings GET reflects the active settlement schedule (read-only).
+  assert.match(settings, /getActiveSchedule\(/);
+  assert.match(settings, /source: "settlement_schedule"/);
+  // Settings POST is retired: 409 USE_SETTLEMENT_SCHEDULE_REQUEST, no persistence.
+  assert.match(settings, /USE_SETTLEMENT_SCHEDULE_REQUEST/);
+  assert.match(settings, /{ status: 409/);
+  assert.doesNotMatch(settings, /savePayoutSettings\(/);
+  assert.doesNotMatch(settings, /getPayoutSettings\(/);
 });
 
-test("batch creation and approval are write-guarded and reprice before queueing", () => {
+test("batch creation and approval are retired on legacy integration routes (admin-only)", () => {
   const read = (relative: string) => readFileSync(join(process.cwd(), relative), "utf8");
   const create = read("src/app/api/integration/merchant/payouts/batches/route.ts");
   const approve = read("src/app/api/integration/merchant/payouts/batches/[reference]/approve/route.ts");
@@ -207,15 +216,29 @@ test("batch creation and approval are write-guarded and reprice before queueing"
     assert.match(source, /unauthenticatedMerchantApp\(\)/, name);
     assert.match(source, /["']?Cache-Control["']?:\s*["']no-store["']/, name);
   }
-  assert.match(create, /createPayoutBatch\(auth\.restaurantId\)/);
-  assert.match(approve, /normalizePayoutReference/);
-  assert.match(approve, /normalizePayoutChecksum\(body\.checksum\)/);
-  assert.match(approve, /approvePayoutBatch\(auth\.restaurantId, reference, checksum\)/);
-  assert.match(store, /alreadyAllocated: loaded\.allocated/);
-  assert.match(store, /merchantPayoutOutbox\)\.values/);
-  assert.match(store, /assertPayoutBatchTransition\(batch\.status as PayoutBatchStatus, "APPROVED"\)/);
+  // Legacy create is retired: 410 USE_SETTLEMENT_BATCH_GENERATION.
+  assert.match(create, /USE_SETTLEMENT_BATCH_GENERATION/);
+  assert.match(create, /{ status: 410/);
+  assert.doesNotMatch(create, /createPayoutBatch\(/);
+  // Legacy merchant approval is retired: 410 ADMIN_APPROVAL_REQUIRED.
+  assert.match(approve, /ADMIN_APPROVAL_REQUIRED/);
+  assert.match(approve, /{ status: 410/);
+  assert.doesNotMatch(approve, /approvePayoutBatch\(/);
+  // Legacy mutation logic removed from the compatibility store.
+  assert.doesNotMatch(store, /export async function createPayoutBatch/);
+  assert.doesNotMatch(store, /export async function approvePayoutBatch/);
+  assert.doesNotMatch(store, /export async function getPayoutSettings/);
+  assert.doesNotMatch(store, /export async function savePayoutSettings/);
+  assert.doesNotMatch(store, /export async function previewMerchantPayout/);
+  assert.doesNotMatch(store, /randomBytes/);
+  assert.doesNotMatch(store, /merchantPayoutOutbox/);
+  assert.doesNotMatch(store, /buildPayoutPreview/);
+  assert.doesNotMatch(store, /payoutCycleWindow/);
   assert.doesNotMatch(store, /\bfetch\s*\(/);
   assert.doesNotMatch(store, /razorpay/i);
+  // Compatibility reads remain.
+  assert.match(store, /export async function listMerchantPayoutBatches/);
+  assert.match(store, /export async function listMerchantPayoutFeed/);
 });
 
 test("payout ledger schema and migration pin the double-pay guard", () => {

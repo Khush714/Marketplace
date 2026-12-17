@@ -1,21 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireOpsToken } from "@/lib/ops-auth";
 
 import { readJsonBody } from "@/lib/abuse";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
-function adminAuthorized(req: NextRequest): boolean {
-  const expected = (process.env.ADMIN_API_SECRET ?? "").trim();
-  const supplied = req.headers.get("authorization") ?? "";
-  const token = supplied.startsWith("Bearer ") ? supplied.slice(7).trim() : "";
-  return Boolean(expected) && token.length === expected.length && token === expected;
-}
-
 /** Approve a schedule change request (admin override). */
 export async function POST(req: NextRequest, context: RouteContext) {
-  if (!adminAuthorized(req)) {
-    return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
-  }
+  const denied = requireOpsToken(req);
+  if (denied) return denied;
 
   const parsed = await readJsonBody(req);
   if (!parsed.ok) return parsed.response;

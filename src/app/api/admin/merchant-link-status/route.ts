@@ -2,10 +2,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { merchantAppLinks } from "@/db/schema";
+import { requireOpsToken } from "@/lib/ops-auth";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
+  const denied = requireOpsToken(req);
+  if (denied) return denied;
+
   const url = new URL(req.url);
   const restaurantId = url.searchParams.get("restaurant_id");
 
@@ -23,7 +27,6 @@ export async function GET(req: NextRequest) {
       id: merchantAppLinks.id,
       restaurantId: merchantAppLinks.restaurantId,
       businessId: merchantAppLinks.businessId,
-      accessTokenHash: merchantAppLinks.accessTokenHash,
       createdAt: merchantAppLinks.createdAt,
       lastUsedAt: merchantAppLinks.lastUsedAt,
     })
@@ -42,7 +45,6 @@ export async function GET(req: NextRequest) {
       id: link.id,
       restaurantId: link.restaurantId,
       businessId: link.businessId,
-      accessTokenHash: link.accessTokenHash,
       createdAt: link.createdAt.toISOString(),
       lastUsedAt: link.lastUsedAt?.toISOString() ?? null,
     },

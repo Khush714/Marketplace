@@ -128,14 +128,15 @@ test("calculateNetPayable: net payable calculation", () => {
   assert.equal(net, 74_340);
 });
 
-test("buildComponentsFromPaymentOrder: excludes customer GST", () => {
-  const c = buildComponentsFromPaymentOrder({
-    amountCents: 118_000,
-    platformFeeCents: 12_000,
-    refundedAmountCents: 0,
-    gstRateBps: 1800,
-  });
-  assert.equal(c.commissionGstPaise, 2_160);
-  assert.equal(c.grossPaise, 118_000);
-  assert.equal(calculateNetPayable(c), 103_840);
+test("buildComponentsFromPaymentOrder: fails closed without signed commission terms", () => {
+  assert.throws(
+    () =>
+      buildComponentsFromPaymentOrder({
+        amountCents: 118_000,
+        platformFeeCents: 12_000,
+        refundedAmountCents: 0,
+        gstRateBps: 1800,
+      }),
+    /signed commission terms/,
+  );
 });
