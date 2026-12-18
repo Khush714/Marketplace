@@ -25,6 +25,7 @@ import {
   orders,
   restaurantSessions,
   restaurants,
+  riderLocationPings,
   type OrderItemSnapshot,
 } from "@/db/schema";
 import {
@@ -392,7 +393,14 @@ const INTEGRATION_ETA_SECONDS: Record<string, number> = {
   REJECTED: 0,
 };
 
-function toOrderDto(o: typeof orders.$inferSelect, restaurantLocality = ""): OrderDto {
+function toOrderDto(
+  o: typeof orders.$inferSelect,
+  restaurant: { locality: string; latitude: number | null; longitude: number | null } = {
+    locality: "",
+    latitude: null,
+    longitude: null,
+  },
+): OrderDto {
   // `posConnected`, not `externalOrderId` — see the column comment. Only an
   // order admitted through a live POS integration is driven by POS events; a
   // seeded/demo order keeps the elapsed-time timeline it was always meant to
@@ -409,7 +417,7 @@ function toOrderDto(o: typeof orders.$inferSelect, restaurantLocality = ""): Ord
     code: o.code,
     restaurantSlug: o.restaurantSlug,
     restaurantName: o.restaurantName,
-    restaurantLocality,
+    restaurantLocality: restaurant.locality,
     fulfilment: o.merchantManaged && o.merchantFulfilment === "pickup" ? "pickup" : "delivery",
     restaurantId: o.restaurantId,
     externalOrderId: o.externalOrderId,
@@ -454,6 +462,16 @@ function toOrderDto(o: typeof orders.$inferSelect, restaurantLocality = ""): Ord
     hsnSacCode: o.hsnSacCode,
     loyaltyDiscountCents: o.loyaltyDiscountCents,
     loyaltyPointsEarned: o.loyaltyPointsEarned,
+    deliveryLocation:
+      o.deliveryLatitude != null && o.deliveryLongitude != null
+        ? { latitude: o.deliveryLatitude, longitude: o.deliveryLongitude }
+        : null,
+    restaurantLocation:
+      restaurant.latitude != null && restaurant.longitude != null
+        ? { latitude: restaurant.latitude, longitude: restaurant.longitude }
+        : null,
+    riderManaged: o.riderManaged,
+    riderDeliveryTaskId: o.riderDeliveryTaskId,
   };
 }
 
@@ -3967,22 +3985,36 @@ export async function getIntegrationOrderByCodeForRestaurant(
   restaurantId: number,
 ): Promise<OrderDto | null> {
   const [row] = await db
-    .select({ order: orders, locality: restaurants.locality })
+    .select({
+      order: orders,
+      locality: restaurants.locality,
+      restaurant: {
+        latitude: restaurants.latitude,
+        longitude: restaurants.longitude,
+      },
+    })
     .from(orders)
     .innerJoin(restaurants, eq(restaurants.id, orders.restaurantId))
     .where(and(eq(orders.code, code.toUpperCase()), eq(orders.restaurantId, restaurantId)))
     .limit(1);
-  return row ? toOrderDto(row.order, row.locality) : null;
+  return row ? toOrderDto(row.order, { locality: row.locality, latitude: row.restaurant.latitude, longitude: row.restaurant.longitude }) : null;
 }
 
 export async function getOrderByCode(code: string): Promise<OrderDto | null> {
   const [row] = await db
-    .select({ order: orders, locality: restaurants.locality })
+    .select({
+      order: orders,
+      locality: restaurants.locality,
+      restaurant: {
+        latitude: restaurants.latitude,
+        longitude: restaurants.longitude,
+      },
+    })
     .from(orders)
     .innerJoin(restaurants, eq(restaurants.id, orders.restaurantId))
     .where(eq(orders.code, code.toUpperCase()))
     .limit(1);
-  return row ? toOrderDto(row.order, row.locality) : null;
+  return row ? toOrderDto(row.order, { locality: row.locality, latitude: row.restaurant.latitude, longitude: row.restaurant.longitude }) : null;
 }
 
 /**
@@ -4005,6 +4037,8 @@ export async function getOrderByCodeForInvoice(code: string): Promise<{
       order: orders,
       locality: restaurants.locality,
       restaurant: {
+        latitude: restaurants.latitude,
+        longitude: restaurants.longitude,
         gstin: restaurants.gstin,
         gstStateCode: restaurants.gstStateCode,
         gstRegistered: restaurants.gstRegistered,
@@ -4018,7 +4052,7 @@ export async function getOrderByCodeForInvoice(code: string): Promise<{
     .where(eq(orders.code, code.toUpperCase()))
     .limit(1);
   if (!row) return null;
-  const orderDto = toOrderDto(row.order, row.locality);
+  const orderDto = toOrderDto(row.order, { locality: row.locality, latitude: row.restaurant.latitude, longitude: row.restaurant.longitude });
   // Attach restaurant GST info to the order for easier access in invoice
   return {
     order: {
@@ -4039,12 +4073,19 @@ export async function getOrderByCodeForInvoice(code: string): Promise<{
  */
 export async function getOrderByTrackingToken(token: string): Promise<OrderDto | null> {
   const [row] = await db
-    .select({ order: orders, locality: restaurants.locality })
+    .select({
+      order: orders,
+      locality: restaurants.locality,
+      restaurant: {
+        latitude: restaurants.latitude,
+        longitude: restaurants.longitude,
+      },
+    })
     .from(orders)
     .innerJoin(restaurants, eq(restaurants.id, orders.restaurantId))
     .where(eq(orders.trackingTokenHash, hashTrackingToken(token)))
     .limit(1);
-  return row ? toOrderDto(row.order, row.locality) : null;
+  return row ? toOrderDto(row.order, { locality: row.locality, latitude: row.restaurant.latitude, longitude: row.restaurant.longitude }) : null;
 }
 
 export interface OrderCancelContext {
@@ -4097,14 +4138,21 @@ export async function listOrders(codes: string[], limit = 30, offset = 0): Promi
   if (!codes.length) return [];
   const upper = codes.map((c) => c.toUpperCase());
   const rows = await db
-    .select({ order: orders, locality: restaurants.locality })
+    .select({
+      order: orders,
+      locality: restaurants.locality,
+      restaurant: {
+        latitude: restaurants.latitude,
+        longitude: restaurants.longitude,
+      },
+    })
     .from(orders)
     .innerJoin(restaurants, eq(restaurants.id, orders.restaurantId))
     .where(inArray(orders.code, upper))
     .orderBy(desc(orders.createdAt))
     .limit(Math.max(1, Math.min(100, limit)))
     .offset(Math.max(0, Math.min(10_000, Math.floor(offset))));
-  return rows.map((row) => toOrderDto(row.order, row.locality));
+  return rows.map((row) => toOrderDto(row.order, { locality: row.locality, latitude: row.restaurant.latitude, longitude: row.restaurant.longitude }));
 }
 
 /**
@@ -4156,4 +4204,95 @@ export async function consumeMerchantAuthorizationCode(
     ))
     .returning({ restaurantId: merchantAuthorizationCodes.restaurantId });
   return row?.restaurantId ?? null;
+}
+
+/* ---------------------------------- rider location ----------------------------- */
+
+/**
+ * Upsert a live rider GPS ping for a delivery task. The rider app (or delivery
+ * network webhook) posts this whenever the rider moves a material distance.
+ * Only the latest ping per task matters -- older pings are historical.
+ */
+export async function upsertRiderLocationPing(input: {
+  deliveryTaskId: string;
+  marketplaceOrderId: number;
+  latitude: number;
+  longitude: number;
+  accuracyMeters?: number | null;
+  speedMps?: number | null;
+  headingDegrees?: number | null;
+}): Promise<void> {
+  await db.insert(riderLocationPings).values({
+    deliveryTaskId: input.deliveryTaskId,
+    marketplaceOrderId: input.marketplaceOrderId,
+    latitude: input.latitude,
+    longitude: input.longitude,
+    accuracyMeters: input.accuracyMeters ?? null,
+    speedMps: input.speedMps ?? null,
+    headingDegrees: input.headingDegrees ?? null,
+    recordedAt: new Date(),
+  });
+}
+
+/**
+ * Fetch the latest rider location ping for an order, plus staleness info.
+ * Returns null when the rider has never pinged or the order is not rider-managed.
+ */
+export async function getLatestRiderLocation(marketplaceOrderId: number): Promise<{
+  latitude: number;
+  longitude: number;
+  accuracyMeters: number | null;
+  speedMps: number | null;
+  headingDegrees: number | null;
+  recordedAt: string;
+  staleSeconds: number;
+} | null> {
+  const [ping] = await db
+    .select()
+    .from(riderLocationPings)
+    .where(eq(riderLocationPings.marketplaceOrderId, marketplaceOrderId))
+    .orderBy(desc(riderLocationPings.recordedAt))
+    .limit(1);
+  if (!ping) return null;
+  const staleSeconds = Math.max(0, (Date.now() - new Date(ping.recordedAt).getTime()) / 1000);
+  return {
+    latitude: ping.latitude,
+    longitude: ping.longitude,
+    accuracyMeters: ping.accuracyMeters ?? null,
+    speedMps: ping.speedMps ?? null,
+    headingDegrees: ping.headingDegrees ?? null,
+    recordedAt: ping.recordedAt.toISOString(),
+    staleSeconds,
+  };
+}
+
+/**
+ * Fetch rider location pings for an order, ordered newest first. Bounded to the
+ * last 50 pings so the client can draw a breadcrumb trail.
+ */
+export async function listRiderLocationPings(
+  marketplaceOrderId: number,
+  limit = 50,
+): Promise<Array<{
+  latitude: number;
+  longitude: number;
+  accuracyMeters: number | null;
+  speedMps: number | null;
+  headingDegrees: number | null;
+  recordedAt: string;
+}>> {
+  const rows = await db
+    .select()
+    .from(riderLocationPings)
+    .where(eq(riderLocationPings.marketplaceOrderId, marketplaceOrderId))
+    .orderBy(desc(riderLocationPings.recordedAt))
+    .limit(Math.max(1, Math.min(200, limit)));
+  return rows.map((r) => ({
+    latitude: r.latitude,
+    longitude: r.longitude,
+    accuracyMeters: r.accuracyMeters ?? null,
+    speedMps: r.speedMps ?? null,
+    headingDegrees: r.headingDegrees ?? null,
+    recordedAt: r.recordedAt.toISOString(),
+  }));
 }

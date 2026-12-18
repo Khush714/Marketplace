@@ -29,7 +29,8 @@ export interface ViewBox {
   height: number;
 }
 
-/** Service area: Bharuch, Gujarat — real lat/lng bounds, projected to screen. */
+/** Service area: Bharuch, Gujarat — real lat/lng bounds, projected to screen.
+ *  Fallback centre used when a restaurant has no geocoded coordinates. */
 export const SERVICE_BOUNDS: MapBounds = {
   minLat: 21.6900,
   maxLat: 21.7150,
@@ -37,23 +38,32 @@ export const SERVICE_BOUNDS: MapBounds = {
   maxLng: 73.0120,
 };
 
+export const SERVICE_CENTRE: LatLng = {
+  lat: (SERVICE_BOUNDS.minLat + SERVICE_BOUNDS.maxLat) / 2,
+  lng: (SERVICE_BOUNDS.minLng + SERVICE_BOUNDS.maxLng) / 2,
+};
+
 /** SVG viewBox the map is drawn into. */
 export const MAP_VIEWBOX: ViewBox = { width: 400, height: 300 };
 
-/** Anchors in the service area. */
-export const MAP_ANCHORS = {
-  restaurant: { lat: 21.7053, lng: 72.9937 },
-  customer: { lat: 21.6980, lng: 73.0050 },
-} as const;
+/** Padding around the projected route inside the viewBox. */
+export const VIEWBOX_PAD = 44;
 
-/** Polyline waypoints (lat/lng) tracing a plausible road route restaurant → customer. */
-export const ROUTE_WAYPOINTS: readonly LatLng[] = [
-  { lat: 21.7053, lng: 72.9937 }, // restaurant
-  { lat: 21.7024, lng: 72.9956 },
-  { lat: 21.6996, lng: 72.9981 },
-  { lat: 21.6982, lng: 73.0014 },
-  { lat: 21.6980, lng: 73.0050 }, // customer
-] as const;
+/**
+ * Compute a bounds box that contains both restaurant and customer, expanded
+ * by a margin so both pins fit with breathing room.
+ */
+export function computeBounds(
+  restaurant: LatLng,
+  customer: LatLng,
+  marginDeg = 0.008,
+): MapBounds {
+  const minLat = Math.min(restaurant.lat, customer.lat) - marginDeg;
+  const maxLat = Math.max(restaurant.lat, customer.lat) + marginDeg;
+  const minLng = Math.min(restaurant.lng, customer.lng) - marginDeg;
+  const maxLng = Math.max(restaurant.lng, customer.lng) + marginDeg;
+  return { minLat, maxLat, minLng, maxLng };
+}
 
 /**
  * Project a lat/lng into the SVG viewBox with an equirectangular projection.
@@ -67,52 +77,55 @@ export function project(
 ): ScreenPt {
   const nx = (point.lng - bounds.minLng) / (bounds.maxLng - bounds.minLng);
   const ny = 1 - (point.lat - bounds.minLat) / (bounds.maxLat - bounds.minLat);
-  return { x: nx * box.width, y: ny * box.height };
+  return {
+    x: Math.max(0, Math.min(box.width, nx * box.width)),
+    y: Math.max(0, Math.min(box.height, ny * box.height)),
+  };
 }
 
-/** Screen points for every route waypoint, precomputed once. */
-export const ROUTE_SCREEN: readonly ScreenPt[] = ROUTE_WAYPOINTS.map((p) => project(p));
-
 /**
- * Sample the route at progress fraction t (0–1) by walking real street-segment
- * lengths, so the rider follows the polyline rather than a synthetic curve.
+ * Sample a polyline at progress fraction t (0–1) by walking real segment
+ * lengths. Returns the point on the route at that fraction of total length.
  */
-export function sampleRoute(t: number): ScreenPt {
+export function sampleRoute(
+  pts: readonly ScreenPt[],
+  t: number,
+): ScreenPt {
   const tt = Math.min(1, Math.max(0, t));
-  if (tt <= 0) return ROUTE_SCREEN[0];
-  if (tt >= 1) return ROUTE_SCREEN[ROUTE_SCREEN.length - 1];
+  if (tt <= 0) return pts[0];
+  if (tt >= 1) return pts[pts.length - 1];
 
   const segLen: number[] = [];
   let total = 0;
-  for (let i = 1; i < ROUTE_SCREEN.length; i++) {
-    const a = ROUTE_SCREEN[i - 1];
-    const b = ROUTE_SCREEN[i];
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1];
+    const b = pts[i];
     const seg = Math.hypot(b.x - a.x, b.y - a.y);
     segLen.push(seg);
     total += seg;
   }
+  if (total <= 0) return pts[0];
   const target = tt * total;
   let acc = 0;
   for (let i = 0; i < segLen.length; i++) {
     if (acc + segLen[i] >= target) {
-      const a = ROUTE_SCREEN[i];
-      const b = ROUTE_SCREEN[i + 1];
+      const a = pts[i];
+      const b = pts[i + 1];
       const segT = (target - acc) / segLen[i];
       return { x: a.x + (b.x - a.x) * segT, y: a.y + (b.y - a.y) * segT };
     }
     acc += segLen[i];
   }
-  return ROUTE_SCREEN[ROUTE_SCREEN.length - 1];
+  return pts[pts.length - 1];
 }
 
-/** Total route distance in km, computed from real haversine segments. */
-export const ROUTE_DISTANCE_KM: number = (() => {
-  let total = 0;
-  for (let i = 1; i < ROUTE_WAYPOINTS.length; i++) {
-    total += haversineKm(ROUTE_WAYPOINTS[i - 1], ROUTE_WAYPOINTS[i]);
-  }
-  return total;
-})();
+/** Build an SVG path string from screen points. */
+export function buildRouteD(pts: readonly ScreenPt[]): string {
+  const [first, ...rest] = pts;
+  let d = `M ${first.x} ${first.y}`;
+  for (const p of rest) d += ` L ${p.x} ${p.y}`;
+  return d;
+}
 
 /** Haversine great-circle distance between two lat/lng points, in km. */
 export function haversineKm(a: LatLng, b: LatLng): number {
@@ -124,6 +137,15 @@ export function haversineKm(a: LatLng, b: LatLng): number {
   const Δλ = toRad(b.lng - a.lng);
   const h = Math.sin(Δφ / 2) ** 2 + Math.cos(φ1) * Math.cos(φ2) * Math.sin(Δλ / 2) ** 2;
   return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+/**
+ * Distance remaining from the rider to the customer, in km, computed from real
+ * haversine distance between rider position and customer dropoff.
+ */
+export function distanceToCustomerKm(rider: LatLng | null, customer: LatLng): number {
+  if (!rider) return haversineKm(SERVICE_CENTRE, customer);
+  return haversineKm(rider, customer);
 }
 
 /**
@@ -149,20 +171,36 @@ export function compassLabel(bearing: number): string {
   return dirs[Math.round(((bearing % 360) + 360) / 360 * 16) % 16];
 }
 
-/**
- * Distance remaining along the route in km, given rider progress (0–1).
- */
-export function distanceRemainingKm(progress: number): number {
-  return Math.max(0, (1 - Math.min(1, Math.max(0, progress))) * ROUTE_DISTANCE_KM);
-}
-
-/**
- * Convert a bearing (0 = north, clockwise) to an SVG rotation angle
- * (0 = east, clockwise) so a forward-pointing arrow rotates correctly.
- */
-export function bearingToSvgRotation(bearing: number): number {
-  return (270 + bearing) % 360;
-}
-
 /** Clamp a value to 0–1. */
 export const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+
+/**
+ * Estimate ETA minutes from distance and rider speed. Falls back to a
+ * conservative 18 km/h city speed when no real speed is available.
+ */
+export function etaMinutes(
+  distanceKm: number,
+  speedMps: number | null,
+): number {
+  const speedKmh = speedMps != null ? speedMps * 3.6 : 18;
+  const kmh = Math.max(5, speedKmh); // floor at 5 km/h for slow/stopped traffic
+  const minutes = (distanceKm / kmh) * 60;
+  return Math.max(1, Math.round(minutes));
+}
+
+/**
+ * Build a polyline from restaurant → rider → customer screen points, with the
+ * rider inserted at their proportional position along the route.
+ */
+export function buildRoutePoints(
+  restaurantScreen: ScreenPt,
+  customerScreen: ScreenPt,
+  riderProgress: number,
+): ScreenPt[] {
+  const t = clamp01(riderProgress);
+  const rider = {
+    x: restaurantScreen.x + (customerScreen.x - restaurantScreen.x) * t,
+    y: restaurantScreen.y + (customerScreen.y - restaurantScreen.y) * t,
+  };
+  return [restaurantScreen, rider, customerScreen];
+}

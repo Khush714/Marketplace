@@ -236,6 +236,14 @@ export interface OrderDto {
   loyaltyDiscountCents: number;
   /** Loyalty points earned on this order (0 if not yet earned or not eligible). */
   loyaltyPointsEarned: number;
+  /** Customer dropoff coordinates from the checkout map pin, if geocoded. */
+  deliveryLocation: { latitude: number; longitude: number } | null;
+  /** Restaurant geocoded coordinates, if available. */
+  restaurantLocation: { latitude: number; longitude: number } | null;
+  /** Whether this delivery is owned by Savour Rider (rider drives pickup+completion). */
+  riderManaged: boolean;
+  /** Delivery task id assigned when Rider accepted the task. */
+  riderDeliveryTaskId: string | null;
 }
 
 export interface ConnectionCodeDto {

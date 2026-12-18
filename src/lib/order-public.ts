@@ -39,6 +39,10 @@ export type PublicOrder = Pick<
   | "status"
   | "loyaltyDiscountCents"
   | "loyaltyPointsEarned"
+  | "deliveryLocation"
+  | "restaurantLocation"
+  | "riderManaged"
+  | "riderDeliveryTaskId"
 > & {
   /**
    * Set only by the two list endpoints (session history and token lookup),
@@ -86,6 +90,10 @@ export function toPublicOrder(o: OrderDto): PublicOrder {
     status: o.status,
     loyaltyDiscountCents: o.loyaltyDiscountCents,
     loyaltyPointsEarned: o.loyaltyPointsEarned,
+    deliveryLocation: o.deliveryLocation,
+    restaurantLocation: o.restaurantLocation,
+    riderManaged: o.riderManaged,
+    riderDeliveryTaskId: o.riderDeliveryTaskId,
   };
 }
 

@@ -131,6 +131,9 @@ export const restaurants = pgTable("restaurants", {
   gstRateBps: integer("gst_rate_bps").notNull().default(500),
   gstInclusive: boolean("gst_inclusive").notNull().default(true),
   hsnSacCode: text("hsn_sac_code").notNull().default("996331"),
+  /** Geocoded restaurant coordinates for live order tracking. NULL = not geocoded yet. */
+  latitude: doublePrecision("latitude"),
+  longitude: doublePrecision("longitude"),
 }, (t) => [
   // Phase 10 (10.3): `restaurantIdForOwnerKey` resolves identity with
   // `WHERE owner_key_hash = ?` on an authentication path â€” without this the
@@ -2394,3 +2397,32 @@ export const payoutReconciliation = pgTable("payout_reconciliation", {
 ]);
 
 export type PayoutReconciliationRow = typeof payoutReconciliation.$inferSelect;
+
+/**
+ * Live rider GPS pings for delivery tracking.
+ *
+ * The rider app (or delivery network webhook) posts a location ping whenever
+ * the rider moves a material distance. Only the latest ping per delivery task
+ * matters -- the client polls for the current position and animates the rider
+ * toward it. A ping older than the staleness threshold means the rider is
+ * offline or the device lost signal.
+ */
+export const riderLocationPings = pgTable("rider_location_pings", {
+  id: serial("id").primaryKey(),
+  deliveryTaskId: text("delivery_task_id").notNull(),
+  marketplaceOrderId: integer("marketplace_order_id")
+    .notNull()
+    .references(() => orders.id, { onDelete: "restrict" }),
+  latitude: doublePrecision("latitude").notNull(),
+  longitude: doublePrecision("longitude").notNull(),
+  accuracyMeters: integer("accuracy_meters"),
+  speedMps: doublePrecision("speed_mps"),
+  headingDegrees: doublePrecision("heading_degrees"),
+  recordedAt: timestamp("recorded_at", { withTimezone: true }).notNull().defaultNow(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index("rider_location_pings_task_idx").on(t.deliveryTaskId, t.createdAt.desc()),
+  index("rider_location_pings_order_idx").on(t.marketplaceOrderId, t.createdAt.desc()),
+]);
+
+export type RiderLocationPingRow = typeof riderLocationPings.$inferSelect;

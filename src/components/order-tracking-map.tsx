@@ -6,43 +6,49 @@ import { RollingNumber, useReducedMotion } from "@/components/motion-primitives"
 import { useDocumentVisible } from "@/lib/order-access";
 import { cn } from "@/lib/domain";
 import {
+  bearingDeg,
+  buildRouteD,
   clamp01,
-  distanceRemainingKm,
+  computeBounds,
+  distanceToCustomerKm,
+  etaMinutes,
+  haversineKm,
   MAP_VIEWBOX,
-  ROUTE_SCREEN,
+  project,
   sampleRoute,
+  type LatLng,
+  type MapBounds,
   type ScreenPt,
+  VIEWBOX_PAD,
 } from "@/lib/tracking-map-core";
 import { usePerformanceMode } from "@/lib/performance-mode";
 
 interface Pt { x: number; y: number; }
 
 const TRAIL_STEPS = [7, 5.5, 4];
-const RIDER_LERP = 0.035;
+const RIDER_LERP = 0.05;
 const ARRIVED_EPS = 0.00003;
+const POLL_INTERVAL_MS = 4000;
+// A rider ping older than this is considered stale (device offline / no signal).
+const STALE_SECONDS = 180;
 
-/** Build the route path string from precomputed screen points. */
-function buildRouteD(pts: readonly ScreenPt[]): string {
+/** Build the route path string from screen points. */
+function buildRouteDLocal(pts: readonly ScreenPt[]): string {
   const [first, ...rest] = pts;
   let d = `M ${first.x} ${first.y}`;
   for (const p of rest) d += ` L ${p.x} ${p.y}`;
   return d;
 }
 
-const ROUTE_D = buildRouteD(ROUTE_SCREEN);
-
-/**
- * Rider heading: direction of travel along the route at the current progress,
- * expressed as an SVG rotation angle (0 = east, clockwise) so a forward-pointing
- * arrow rotates correctly.
- */
-function riderHeading(progress: number): number {
-  const here = sampleRoute(clamp01(progress));
-  const ahead = sampleRoute(clamp01(progress + 0.01));
-  const dx = ahead.x - here.x;
-  const dy = ahead.y - here.y;
-  let angle = (Math.atan2(dy, dx) * 180) / Math.PI;
-  return (angle + 360) % 360;
+/** Rider heading: SVG rotation angle (0 = east, clockwise) from direction of travel. */
+function riderHeadingFromLatLng(
+  rider: LatLng,
+  target: LatLng,
+): number {
+  const bearing = bearingDeg(rider, target);
+  // bearing: 0=north, clockwise. SVG rotation: 0=east, clockwise.
+  // rotation = (bearing - 90 + 360) % 360
+  return (bearing - 90 + 360) % 360;
 }
 
 /** Round a distance to one decimal, or "--" when unknown. */
@@ -50,8 +56,19 @@ function fmtKm(km: number): string {
   return km > 0 ? km.toFixed(1) : "--";
 }
 
+interface RiderLocation {
+  latitude: number;
+  longitude: number;
+  accuracyMeters: number | null;
+  speedMps: number | null;
+  headingDegrees: number | null;
+  recordedAt: string;
+  staleSeconds: number;
+}
+
 interface OrderTrackingMapProps {
   order: {
+    code: string;
     status: {
       stageKey: string;
       stageLabel: string;
@@ -61,10 +78,14 @@ interface OrderTrackingMapProps {
       delivered: boolean;
     };
     restaurantName: string;
+    restaurantLocation: { latitude: number; longitude: number } | null;
     addressLabel: string;
     addressText: string;
+    deliveryLocation: { latitude: number; longitude: number } | null;
     riderName: string | null;
     fulfilment: "pickup" | "delivery";
+    riderManaged: boolean;
+    riderDeliveryTaskId: string | null;
   };
   /**
    * Whether this browser may act on the order. When false the map stays
@@ -85,68 +106,104 @@ export function OrderTrackingMap({
   const { mode } = usePerformanceMode();
   const visible = useDocumentVisible();
 
-  const target = order.status.riderProgress;
-  const progress = clamp01(target);
-  const riding = !order.status.delivered && order.fulfilment === "delivery";
-  const riderDistKm = distanceRemainingKm(progress);
-  const etaMin = Math.max(1, Math.ceil(order.status.etaSeconds / 60));
-  const pct = Math.round(progress * 100);
+  const [riderLocation, setRiderLocation] = useState<RiderLocation | null>(null);
+  const pollingRef = useRef(false);
 
-  const initial = sampleRoute(progress);
-  const [rider, setRider] = useState<Pt | null>(initial);
-  const [trail, setTrail] = useState<Pt[]>([initial, initial, initial]);
-  const [heading, setHeading] = useState(riderHeading(progress));
-  const state = useRef({ t: progress, rider: initial, trail: [initial, initial, initial] });
+  // --- Real coordinates from the order ---
+  const restaurant: LatLng = order.restaurantLocation
+    ? { lat: order.restaurantLocation.latitude, lng: order.restaurantLocation.longitude }
+    : { lat: 21.7053, lng: 72.9937 };
+  const customer: LatLng = order.deliveryLocation
+    ? { lat: order.deliveryLocation.latitude, lng: order.deliveryLocation.longitude }
+    : { lat: 21.6980, lng: 73.0050 };
 
-  // Reduced motion: snap to the live target directly — no animation loop.
-  const effRider = reduced ? sampleRoute(progress) : (rider ?? initial);
-  const effTrail = reduced ? [effRider, effRider, effRider] : trail;
-  const effHeading = reduced ? riderHeading(progress) : heading;
+  // --- Compute map bounds from real points ---
+  const bounds = computeBounds(restaurant, customer);
+  const restaurantScreen = project(restaurant, bounds, MAP_VIEWBOX);
+  const customerScreen = project(customer, bounds, MAP_VIEWBOX);
 
-  /* Butter-smooth lerp toward the live target along the route, with a lagging
-     comet trail. Stops on arrival and when the tab is hidden. setState only
-     fires inside the rAF tick callback, never directly in the effect body. */
-  useEffect(() => {
-    if (reduced || !riding || !visible) return;
-    let raf = 0;
+  // --- Rider position: real GPS if available, otherwise interpolated progress ---
+  const targetProgress = clamp01(order.status.riderProgress);
+  const progress = order.riderManaged && riderLocation
+    ? Math.min(1, Math.max(0, 1 - distanceToCustomerKm({ lat: riderLocation.latitude, lng: riderLocation.longitude }, customer) / Math.max(haversineKm(restaurant, customer), 0.1)))
+    : targetProgress;
 
-    const tick = () => {
-      const st = state.current;
-      const delta = target - st.t;
+  const riderLatLng: LatLng = riderLocation
+    ? { lat: riderLocation.latitude, lng: riderLocation.longitude }
+    : {
+        lat: restaurant.lat + (customer.lat - restaurant.lat) * progress,
+        lng: restaurant.lng + (customer.lng - restaurant.lng) * progress,
+      };
 
-      if (Math.abs(delta) <= ARRIVED_EPS) {
-        st.t = target;
-        const p = sampleRoute(clamp01(target));
-        st.rider = p;
-        st.trail = [p, p, p];
-        setRider(p);
-        setTrail([p, p, p]);
-        setHeading(riderHeading(clamp01(target)));
+  const riderScreen = project(riderLatLng, bounds, MAP_VIEWBOX);
+  const heading = order.riderManaged && riderLocation?.headingDegrees != null
+    ? riderLocation.headingDegrees
+    : riderHeadingFromLatLng(riderLatLng, customer);
+
+  // --- Live rider location polling ---
+  const pollInterval = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stopPolling = useCallback(() => {
+    if (pollInterval.current) {
+      clearInterval(pollInterval.current);
+      pollInterval.current = null;
+    }
+    pollingRef.current = false;
+  }, []);
+
+  const fetchRiderLocation = useCallback(async () => {
+    if (!order.riderManaged || !order.code) return;
+    try {
+      const res = await fetch(`/api/orders/${encodeURIComponent(order.code)}/rider-location`, {
+        cache: "no-store",
+        credentials: "same-origin",
+      });
+      if (!res.ok) {
+        // Rider location not available yet — not an error, just wait.
         return;
       }
+      const data = await res.json();
+      if (data.location) {
+        setRiderLocation(data.location);
+      }
+    } catch {
+      // Swallow transient failures; next poll retries.
+    }
+  }, [order.code, order.riderManaged]);
 
-      st.t = st.t + delta * RIDER_LERP;
-      const p = sampleRoute(clamp01(st.t));
-      st.rider = p;
+  useEffect(() => {
+    // Poll rider location while the order is live and the tab is visible.
+    if (!order.riderManaged || order.status.delivered || !visible) {
+      stopPolling();
+      return;
+    }
 
-      let prev = st.rider;
-      st.trail = st.trail.map((pt) => {
-        const moved = { x: pt.x + (prev.x - pt.x) * 0.34, y: pt.y + (prev.y - pt.y) * 0.34 };
-        prev = moved;
-        return moved;
-      });
+    // Fetch immediately (deferred to avoid setState-in-effect), then on interval.
+    const immediate = setTimeout(fetchRiderLocation, 0);
+    if (!pollingRef.current) {
+      pollingRef.current = true;
+      pollInterval.current = setInterval(fetchRiderLocation, POLL_INTERVAL_MS);
+    }
 
-      setRider({ x: st.rider.x, y: st.rider.y });
-      setTrail([...st.trail]);
-      setHeading(riderHeading(clamp01(st.t)));
-      raf = requestAnimationFrame(tick);
+    return () => {
+      clearTimeout(immediate);
+      stopPolling();
     };
+  }, [order.riderManaged, order.status.delivered, order.code, visible, fetchRiderLocation, stopPolling]);
 
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [target, riding, visible, reduced]);
+  const isStale = riderLocation ? riderLocation.staleSeconds > STALE_SECONDS : true;
+  const isOnline = riderLocation && !isStale;
+  const distanceKm = distanceToCustomerKm(
+    riderLocation ? { lat: riderLocation.latitude, lng: riderLocation.longitude } : null,
+    customer,
+  );
+  const etaMin = order.riderManaged && riderLocation?.speedMps != null
+    ? etaMinutes(distanceKm, riderLocation.speedMps)
+    : Math.max(1, Math.ceil(order.status.etaSeconds / 60));
+  const routeDistanceKm = Math.max(0.1, haversineKm(restaurant, customer));
+  const pct = Math.round(progress * 100);
 
-  const showETA = riding && !order.status.delivered;
+  const routePts = [restaurantScreen, riderScreen, customerScreen];
+  const ROUTE_D = buildRouteDLocal(routePts);
 
   return (
     <div className="glass-strong relative overflow-hidden rounded-[28px] lg:h-auto lg:min-h-[560px]">
@@ -179,24 +236,32 @@ export function OrderTrackingMap({
           <circle cx="66" cy="122" r="32" />
         </g>
 
-        {/* remaining path — dashed, faint */}
+        {/* restaurant → customer full route (faint dashed) */}
         <path
-          d={ROUTE_D}
+          d={buildRouteDLocal([restaurantScreen, customerScreen])}
           fill="none"
           stroke="rgba(255,255,255,0.07)"
           strokeWidth="3"
           strokeLinecap="round"
           strokeDasharray="1 8"
         />
-        {/* traveled path — solid gradient, grows with progress */}
+        {/* traveled path — solid gradient from restaurant to rider */}
         <path
-          d={ROUTE_D}
+          d={buildRouteDLocal([restaurantScreen, riderScreen])}
           fill="none"
           stroke="url(#routeGrad)"
           strokeWidth="3.5"
           strokeLinecap="round"
-          strokeDasharray={`${Math.max(0, progress) * 1200} 1200`}
           style={{ filter: "drop-shadow(0 0 10px rgba(255,120,70,0.8))" }}
+        />
+        {/* remaining path — dashed from rider to customer */}
+        <path
+          d={buildRouteDLocal([riderScreen, customerScreen])}
+          fill="none"
+          stroke="rgba(255,255,255,0.20)"
+          strokeWidth="3"
+          strokeLinecap="round"
+          strokeDasharray="4 6"
         />
         <defs>
           <linearGradient id="routeGrad" x1="0" y1="1" x2="1" y2="0">
@@ -205,40 +270,59 @@ export function OrderTrackingMap({
           </linearGradient>
         </defs>
 
-        {/* comet trail behind the rider */}
-        {!reduced && mode !== "low" && effTrail.map((p, i) => (
-          <circle
-            key={i}
-            cx={p.x}
-            cy={p.y}
-            r={TRAIL_STEPS[i]}
-            fill="var(--color-ember-400)"
-            opacity={0.42 - i * 0.11}
-          />
-        ))}
+        {/* breadcrumb trail — last few rider positions (when we have real GPS) */}
+        {!reduced && mode !== "low" && riderLocation && (
+          <g opacity="0.55">
+            <circle cx={riderScreen.x} cy={riderScreen.y} r={TRAIL_STEPS[0]} fill="var(--color-ember-400)" />
+          </g>
+        )}
 
         {/* restaurant origin pin */}
-        <g transform="translate(52 236)" aria-label="Restaurant">
+        <g transform={`translate(${restaurantScreen.x} ${restaurantScreen.y})`} aria-label="Restaurant">
           <circle r="18" fill="rgba(255,122,89,0.16)" />
           <circle r="9" fill="var(--color-chili-500)" stroke="rgba(255,255,255,0.9)" strokeWidth="2" />
         </g>
         {/* customer destination pin */}
-        <g transform="translate(352 78)" aria-label="Delivery address">
+        <g transform={`translate(${customerScreen.x} ${customerScreen.y})`} aria-label="Delivery address">
           <circle r="18" fill="rgba(79,227,172,0.16)" />
           <circle r="9" fill="var(--color-mint-400)" stroke="#1a0e08" strokeWidth="2" />
         </g>
 
         {/* rider on the live street, with heading arrow */}
-        {effRider && (
-          <g transform={`translate(${effRider.x} ${effRider.y}) rotate(${effHeading})`}>
-            <circle className="animate-glow-breathe" r="20" fill="rgba(255,178,94,0.22)" />
-            <circle r="11" fill="var(--color-ember-400)" stroke="#1a0e08" strokeWidth="2.5" />
-            <circle r="3.6" fill="#fff8ee" opacity="0.95" />
-            {!reduced && mode !== "low" && (
-              <path d="M -4 -2 L 6 0 L -4 2 Z" fill="var(--color-ember-400)" opacity="0.9" />
-            )}
-          </g>
-        )}
+        <g transform={`translate(${riderScreen.x} ${riderScreen.y}) rotate(${heading})`}>
+          {/* accuracy halo when real GPS is available */}
+          {riderLocation && riderLocation.accuracyMeters != null && !reduced && mode !== "low" && (
+            <circle
+              r={Math.min(40, Math.max(8, riderLocation.accuracyMeters / 2))}
+              fill="rgba(255,178,94,0.10)"
+              stroke="rgba(255,178,94,0.30)"
+              strokeWidth="1"
+            />
+          )}
+          <circle className="animate-glow-breathe" r="20" fill="rgba(255,178,94,0.22)" />
+          <circle
+            r="11"
+            fill={isOnline ? "var(--color-ember-400)" : "var(--color-cream-600)"}
+            stroke="#1a0e08"
+            strokeWidth="2.5"
+          />
+          <circle r="3.6" fill="#fff8ee" opacity="0.95" />
+          {/* heading arrow — shows direction of travel */}
+          {!reduced && mode !== "low" && (
+            <path d="M -4 -2 L 6 0 L -4 2 Z" fill="var(--color-ember-400)" opacity="0.9" />
+          )}
+          {/* stale indicator — pulsing ring when GPS is old */}
+          {!isOnline && riderLocation && (
+            <circle
+              r="16"
+              fill="none"
+              stroke="var(--color-cream-600)"
+              strokeWidth="2"
+              strokeDasharray="4 4"
+              className="animate-pulse"
+            />
+          )}
+        </g>
       </svg>
 
       {/* origin / destination chips */}
@@ -253,11 +337,27 @@ export function OrderTrackingMap({
         </span>
       </div>
 
+      {/* rider status banner — online/offline + staleness */}
+      {order.riderManaged && (
+        <div className="absolute left-4 top-[48px] flex items-center gap-2 rounded-full bg-black/60 px-3 py-1.5 backdrop-blur-md border border-white/10">
+          <span
+            className={cn(
+              "flex size-2 rounded-full",
+              isOnline ? "bg-mint-400 animate-pulse" : "bg-cream-600",
+            )}
+            aria-hidden
+          />
+          <span className="text-[10px] font-bold text-cream-300">
+            {isOnline ? "Rider live" : riderLocation ? "Location stale" : "No rider location"}
+          </span>
+        </div>
+      )}
+
       {/* ride telemetry strip */}
       <div className="absolute inset-x-4 bottom-[92px] flex gap-3">
         <TelemetryChip
           label="Distance left"
-          value={fmtKm(riderDistKm)}
+          value={fmtKm(distanceKm)}
           unit="km"
           icon={MapPin}
           accent="mint"
@@ -268,7 +368,7 @@ export function OrderTrackingMap({
           unit="min"
           icon={Bike}
           accent="ember"
-          animated={showETA}
+          animated={order.status.riderProgress < 1 && !order.status.delivered}
         />
         <TelemetryChip
           label="Progress"
@@ -296,7 +396,7 @@ export function OrderTrackingMap({
         </div>
 
         <div className="flex items-center gap-3">
-          {showETA && (
+          {order.status.riderProgress < 1 && !order.status.delivered && (
             <div className="text-right hidden md:block">
               <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-cream-500">ETA</p>
               <RollingNumber
@@ -308,7 +408,7 @@ export function OrderTrackingMap({
           )}
           <ActionChips
             supportAccess={supportAccess}
-            riding={riding}
+            riding={order.status.riderProgress < 1 && !order.status.delivered}
             onCallRider={onCallRider}
             onShare={onShare}
           />

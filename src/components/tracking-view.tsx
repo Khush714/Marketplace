@@ -150,6 +150,17 @@ export function TrackingView({
     }
   }, [trackingToken, order.code, toast]);
 
+  const callRider = useCallback(() => {
+    const supportPhone = "tel:+91-98765-43210";
+    if (navigator.userAgent.includes("Mobi")) {
+      window.location.href = supportPhone;
+    } else {
+      void navigator.clipboard.writeText("+91-98765-43210").then(() => {
+        toast("Support number copied", { sub: "Dial to speak with the rider team" });
+      });
+    }
+  }, [toast]);
+
   /* Live polling — the engine behind status updates.
      Stops on its own once the order reaches a terminal stage, and while the tab
      is hidden; the interval is the only thing that had to keep running before. */
@@ -500,7 +511,7 @@ export function TrackingView({
         {/* courier map — hidden when the order never reached the restaurant, since
             an animated rider would be a fiction; pickup orders show collection
             details instead of a rider-to-home route */}
-        {!neverDelivered && (isPickup ? <PickupPanel order={order} /> : <OrderTrackingMap order={order} supportAccess={supportAccess} onShare={shareTracking} />)}
+        {!neverDelivered && (isPickup ? <PickupPanel order={order} /> : <OrderTrackingMap order={order} supportAccess={supportAccess} onCallRider={callRider} onShare={shareTracking} />)}
 
         {/* timeline + summary */}
         <div className="space-y-6">
