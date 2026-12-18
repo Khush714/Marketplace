@@ -17,7 +17,6 @@ import { useDocumentVisible } from "@/lib/order-access";
 import { usePerformanceMode } from "@/lib/performance-mode";
 import { RollingNumber, useReducedMotion } from "@/components/motion-primitives";
 
-const POLL_INTERVAL_MS = 4000;
 const STALE_SECONDS = 180;
 
 const OSM_TILE_URL = "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
@@ -195,6 +194,7 @@ export function OrderTrackingMap({
   const routeLineRef = useRef<LPolyline | null>(null);
   const restaurantMarkerRef = useRef<LMarker | null>(null);
   const customerMarkerRef = useRef<LMarker | null>(null);
+  const eventSourceRef = useRef<EventSource | null>(null);
 
   // --- Real coordinates from the order ---
   const restaurantLat: number = order?.restaurantLocation?.latitude ?? 21.7053;
@@ -222,14 +222,6 @@ export function OrderTrackingMap({
   const riderManaged = !!order?.riderManaged;
   const delivered = !!order?.status?.delivered;
 
-  const pollInterval = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const stopPolling = useCallback(() => {
-    if (pollInterval.current) {
-      clearInterval(pollInterval.current);
-      pollInterval.current = null;
-    }
-  }, []);
-
   const updateRoute = useCallback((next: RiderLocation) => {
     const m = mapInstanceRef.current;
     if (!m || !restaurantMarkerRef.current || !customerMarkerRef.current || !riderMarkerRef.current) return;
@@ -253,75 +245,43 @@ export function OrderTrackingMap({
     m.invalidateSize();
   }, [restaurantLat, restaurantLng, customerLat, customerLng]);
 
-  const fetchRiderLocation = useCallback(async () => {
-    if (!riderManaged || !orderCode) return;
-    try {
-      const headers: Record<string, string> = {};
-      if (accessToken) headers["x-order-token"] = accessToken;
-      if (trackingToken) headers["x-tracking-token"] = trackingToken;
-      const res = await fetch(`/api/orders/${encodeURIComponent(orderCode)}/rider-location`, {
-        headers,
-        cache: "no-store",
-        credentials: "same-origin",
-      });
-      if (!res.ok) return;
-      const data = await res.json();
-      if (data.location) {
-        const next = data.location as RiderLocation;
-        setRiderLocation(next);
-        updateRoute(next);
+  const headers: Record<string, string> = {};
+  if (accessToken) headers["x-order-token"] = accessToken;
+  if (trackingToken) headers["x-tracking-token"] = trackingToken;
+  const headersParam = new URLSearchParams(headers).toString();
+
+  // Open an EventSource stream for live rider location updates.
+  useEffect(() => {
+    if (!riderManaged || delivered || !orderCode || typeof window === "undefined") return;
+
+    const url = `/api/orders/${encodeURIComponent(orderCode)}/rider-location/stream${
+      headersParam ? `?${headersParam}` : ""
+    }`;
+    const es = new EventSource(url);
+    eventSourceRef.current = es;
+
+    es.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data);
+        if (data.type === "location" && data.location) {
+          const next = data.location as RiderLocation;
+          setRiderLocation(next);
+          updateRoute(next);
+        }
+      } catch {
+        // Swallow malformed events.
       }
-    } catch {
-      // Swallow transient failures; next poll retries.
-    }
-  }, [orderCode, riderManaged, accessToken, trackingToken, updateRoute]);
-
-  useEffect(() => {
-    if (!riderManaged || delivered || !visible) {
-      stopPolling();
-      return;
-    }
-    const immediate = setTimeout(fetchRiderLocation, 0);
-    pollInterval.current = setInterval(fetchRiderLocation, POLL_INTERVAL_MS);
-    return () => {
-      clearTimeout(immediate);
-      stopPolling();
     };
-  }, [riderManaged, delivered, orderCode, visible, fetchRiderLocation, stopPolling]);
 
-  // Initialize the Leaflet map ONCE when the div ref is set.
-  // Refs keep the map independent of prop changes after mount.
-  useEffect(() => {
-    if (!mapDivRef.current || mapInstanceRef.current || typeof window === "undefined") return;
-    const m = L.map(mapDivRef.current, {
-      center: [(restaurant.lat + customer.lat) / 2, (restaurant.lng + customer.lng) / 2] as L.LatLngTuple,
-      zoom: 14,
-      zoomControl: false,
-      attributionControl: false,
-    });
-    mapInstanceRef.current = m;
-
-    L.tileLayer(OSM_TILE_URL, { attribution: OSM_ATTRIBUTION }).addTo(m);
-
-    restaurantMarkerRef.current = L.marker([restaurant.lat, restaurant.lng] as L.LatLngTuple).addTo(m).bindPopup(order.restaurantName);
-    customerMarkerRef.current = L.marker([customer.lat, customer.lng] as L.LatLngTuple).addTo(m).bindPopup(order.addressLabel);
-
-    riderMarkerRef.current = L.marker([riderLat, riderLng] as L.LatLngTuple, {
-      icon: riderIcon(heading),
-    }).addTo(m);
-
-    routeLineRef.current = L.polyline(
-      [[restaurant.lat, restaurant.lng], [riderLat, riderLng], [customer.lat, customer.lng]] as L.LatLngTuple[],
-      { color: "#ff7a59", weight: 3 }
-    ).addTo(m);
-
-    m.fitBounds(latLngBounds([[restaurant.lat, restaurant.lng], [customer.lat, customer.lng]]), { padding: [60, 60] });
+    es.onerror = () => {
+      // EventSource auto-reconnects. We just swallow errors here.
+    };
 
     return () => {
-      if (m) m.remove();
-      mapInstanceRef.current = null;
+      es.close();
+      eventSourceRef.current = null;
     };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [orderCode, riderManaged, delivered, order.restaurantName, order.addressLabel, accessToken, trackingToken, updateRoute]);
 
   // Guard: if order is missing required fields, render nothing (after hooks).
   if (!order || !order.code || !order.restaurantName || !order.status) return null;
@@ -339,10 +299,9 @@ export function OrderTrackingMap({
   const pct = Math.round(progress * 100);
 
   return (
-    <div className="glass-strong relative min-h-[420px] overflow-hidden rounded-[28px] lg:h-auto lg:min-h-[560px]">
+    <div className="glass-strong relative overflow-hidden rounded-[28px] lg:h-auto lg:min-h-[560px]">
       <div
         id="tracking-map"
-        className="absolute inset-0 h-full w-full"
         ref={(el) => {
           mapDivRef.current = el as HTMLDivElement | null;
         }}

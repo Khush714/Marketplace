@@ -1,51 +1,74 @@
-import { getLatestRiderLocation, getOrderByCode, getOrderByTrackingToken } from "@/db/queries";
-import { guardRead } from "@/lib/abuse";
+import { NextRequest, NextResponse } from "next/server";
+import { and, desc, eq } from "drizzle-orm";
+import { db } from "@/db";
+import { orders, riderLocationPings } from "@/db/schema";
 import { orderAuthorized } from "@/lib/order-authorized";
-import { isTrackingToken } from "@/lib/order-tracking";
+import { guardRead } from "@/lib/abuse";
 
 export const dynamic = "force-dynamic";
 
 /**
- * Customer fetches the rider's latest GPS ping for this order.
+ * GET /api/orders/[code]/rider-location
  *
- * Access is the order's signed token OR a live customer session bound to the
- * code — both are checked by `orderAuthorized`. Returns 404 when the rider has
- * never pinged or the order is not rider-managed, so the client knows to show
- * "location unavailable" rather than a stale dot.
+ * Returns the latest rider GPS ping for this order. Authenticated by the
+ * order's signed token (x-order-token) or a bearer tracking token
+ * (x-tracking-token), both verified by orderAuthorized.
+ *
+ * Returns 404 when the rider has never pinged or the order is not
+ * rider-managed, so the client knows to show "location unavailable" rather
+ * than a stale dot.
  */
 export async function GET(
-  req: Request,
-  ctx: { params: Promise<{ code: string }> },
+  req: NextRequest,
+  { params }: { params: Promise<{ code: string }> },
 ) {
   const throttled = guardRead(req, "orderLookup");
   if (throttled) return throttled;
-  const { code } = await ctx.params;
+
+  const { code } = await params;
   if (!(await orderAuthorized(req, code))) {
-    // A shared tracking link carries its own bearer token. It grants this read
-    // only when it resolves to the very same order code in the path.
-    const shared = req.headers.get("x-tracking-token");
-    const sharedOrder = shared && isTrackingToken(shared) ? await getOrderByTrackingToken(shared) : null;
-    if (!sharedOrder || sharedOrder.code !== code) {
-      return Response.json({ error: "Not found" }, { status: 404 });
-    }
+    return Response.json({ error: "Not found" }, { status: 404 });
   }
-  const order = await getOrderByCode(code);
-  if (!order) return Response.json({ error: "Not found" }, { status: 404 });
-  if (!order.riderManaged || !order.riderDeliveryTaskId) {
+
+  const [order] = await db
+    .select({ id: orders.id, riderManaged: orders.riderManaged })
+    .from(orders)
+    .where(eq(orders.code, code))
+    .limit(1);
+  if (!order) {
+    return Response.json({ error: "Not found" }, { status: 404 });
+  }
+  if (!order.riderManaged) {
     return Response.json({ error: "No live rider for this order" }, { status: 404 });
   }
-  const location = await getLatestRiderLocation(order.id);
-  if (!location) {
+
+  const [ping] = await db
+    .select()
+    .from(riderLocationPings)
+    .where(eq(riderLocationPings.marketplaceOrderId, order.id))
+    .orderBy(desc(riderLocationPings.recordedAt))
+    .limit(1);
+  if (!ping) {
     return Response.json({ error: "No rider location" }, { status: 404 });
   }
-  return Response.json({
-    location,
-    order: {
-      code: order.code,
-      restaurantName: order.restaurantName,
-      restaurantLocation: order.restaurantLocation,
-      deliveryLocation: order.deliveryLocation,
-      fulfilment: order.fulfilment,
+
+  const staleSeconds = Math.max(
+    0,
+    Math.floor((Date.now() - ping.recordedAt.getTime()) / 1000),
+  );
+
+  return Response.json(
+    {
+      location: {
+        latitude: ping.latitude,
+        longitude: ping.longitude,
+        accuracyMeters: ping.accuracyMeters ?? null,
+        speedMps: ping.speedMps ?? null,
+        headingDegrees: ping.headingDegrees ?? null,
+        recordedAt: ping.recordedAt,
+        staleSeconds,
+      },
     },
-  }, { headers: { "Cache-Control": "no-store" } });
+    { headers: { "Cache-Control": "no-store" } },
+  );
 }
