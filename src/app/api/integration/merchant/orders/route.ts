@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { and, eq } from "drizzle-orm";
 import {
   listMerchantOrders,
   MERCHANT_FULFILMENTS,
@@ -8,6 +9,8 @@ import {
   type MerchantFulfilment,
   type MerchantOrderStatus,
 } from "@/db/merchant-orders";
+import { orders } from "@/db/schema";
+import { db } from "@/db";
 import { guardBudget, readJsonBody } from "@/lib/abuse";
 import { authenticateMerchantApp, unauthenticatedMerchantApp } from "@/lib/merchant-app-auth";
 import { handleMerchantOptions, withMerchantCors } from "@/lib/merchant-cors";
@@ -125,17 +128,22 @@ export async function PATCH(req: NextRequest) {
       return cors(Response.json({ ok: true, order: result.order }, { headers: { "Cache-Control": "no-store" } }), origin);
     }
 
-    const expectedStatus = record.expectedStatus ?? record.status;
-    const nextStatus = record.nextStatus;
+    const expectedStatus = typeof record.expectedStatus === "string" ? record.expectedStatus : undefined;
+    const nextStatus = typeof record.nextStatus === "string" ? record.nextStatus : typeof record.status === "string" ? record.status : undefined;
     const prepMinutes = record.prepMinutes === undefined ? undefined : Number(record.prepMinutes);
     const reason = typeof record.reason === "string" ? record.reason.trim().slice(0, 250) : "";
-    if (!/^[A-Za-z0-9_-]{4,64}$/.test(orderCode) || !isStatus(expectedStatus) || !isStatus(nextStatus)) {
+    if (!/^[A-Za-z0-9_-]{4,64}$/.test(orderCode) || !nextStatus || !isStatus(nextStatus)) {
       return cors(Response.json({ ok: false, error: "Invalid order transition request" }, { status: 400 }), origin);
     }
+
+    // Look up the current order to get expectedStatus from the database
+    const [currentOrder] = await db.select().from(orders).where(and(eq(orders.code, orderCode), eq(orders.restaurantId, auth.restaurantId))).limit(1);
+    if (!currentOrder) return cors(Response.json({ ok: false, error: "Order not found" }, { status: 404 }), origin);
+    const expectedStatusFinal = currentOrder.merchantStatus as MerchantOrderStatus;
     const result = await transitionMerchantOrder({
       restaurantId: auth.restaurantId,
       orderCode,
-      expectedStatus,
+      expectedStatus: expectedStatusFinal,
       nextStatus,
       ...(prepMinutes === undefined ? {} : { prepMinutes }),
       ...(reason ? { reason } : {}),
