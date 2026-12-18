@@ -367,7 +367,9 @@ export function TrackingView({
   const neverDelivered = order.posDeliveryStatus === "FAILED" && !s.delivered;
   const mainline = Array.isArray(s.stages) ? s.stages : [];
   const terminal = settled ? s : null;
-  const steps = terminal ? [...mainline, terminal] : mainline;
+  const combined = terminal ? [...mainline, terminal] : mainline;
+  // Dedup by stageKey — last occurrence wins — so a stage never appears twice
+  const steps = Array.from(new Map(combined.map(step => [step.stageKey, step])).values());
   const currentIndex = terminal
     ? s.stageIndex
     : (steps.filter((st) => st.delivered).at(-1)?.stageIndex ?? -1);
