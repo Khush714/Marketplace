@@ -1,7 +1,7 @@
-import { getLatestRiderLocation, getOrderByCode } from "@/db/queries";
+import { getLatestRiderLocation, getOrderByCode, getOrderByTrackingToken } from "@/db/queries";
 import { guardRead } from "@/lib/abuse";
 import { orderAuthorized } from "@/lib/order-authorized";
-import { toPublicOrder } from "@/lib/order-public";
+import { isTrackingToken } from "@/lib/order-tracking";
 
 export const dynamic = "force-dynamic";
 
@@ -21,7 +21,13 @@ export async function GET(
   if (throttled) return throttled;
   const { code } = await ctx.params;
   if (!(await orderAuthorized(req, code))) {
-    return Response.json({ error: "Not found" }, { status: 404 });
+    // A shared tracking link carries its own bearer token. It grants this read
+    // only when it resolves to the very same order code in the path.
+    const shared = req.headers.get("x-tracking-token");
+    const sharedOrder = shared && isTrackingToken(shared) ? await getOrderByTrackingToken(shared) : null;
+    if (!sharedOrder || sharedOrder.code !== code) {
+      return Response.json({ error: "Not found" }, { status: 404 });
+    }
   }
   const order = await getOrderByCode(code);
   if (!order) return Response.json({ error: "Not found" }, { status: 404 });

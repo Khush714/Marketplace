@@ -24,11 +24,13 @@ const OSM_TILE_URL = "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
 const OSM_ATTRIBUTION =
   '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
 
-L.Icon.Default.mergeOptions({
-  iconUrl: "/images/marker-icon.png",
-  iconRetinaUrl: "/images/marker-icon-2x.png",
-  shadowUrl: "/images/marker-shadow.png",
-});
+if (typeof window !== "undefined") {
+  L.Icon.Default.mergeOptions({
+    iconUrl: "/images/marker-icon.png",
+    iconRetinaUrl: "/images/marker-icon-2x.png",
+    shadowUrl: "/images/marker-shadow.png",
+  });
+}
 
 interface RiderLocation {
   latitude: number;
@@ -62,12 +64,31 @@ interface OrderTrackingMapProps {
     riderDeliveryTaskId: string | null;
   };
   supportAccess?: boolean;
+  /** HMAC minted at checkout — accepted by the per-order rider-location route. */
+  accessToken?: string;
+  /** Bearer token on a shared tracking link — accepted by the same route. */
+  trackingToken?: string;
   onCallRider?: () => void;
   onShare?: () => void;
 }
 
 function fmtKm(km: number): string {
   return km > 0 ? km.toFixed(1) : "--";
+}
+
+function riderIcon(heading: number): L.DivIcon {
+  return LDivIcon({
+    className: "rider-icon",
+    html: `
+      <div style="transform: rotate(${heading}deg); display: flex; align-items: center; justify-content: center;">
+        <div style="width: 20px; height: 20px; border-radius: 50%; background-color: #ff7a59; border: 2.5px solid #1a0e08; position: relative;">
+          <div style="position: absolute; inset: 0; border-radius: 50%; background-color: #fff8ee; opacity: 0.95;"></div>
+        </div>
+      </div>
+    `,
+    iconSize: [20, 20],
+    iconAnchor: [10, 10],
+  });
 }
 
 function TelemetryChip({
@@ -158,6 +179,8 @@ function ActionChips({
 export function OrderTrackingMap({
   order,
   supportAccess = false,
+  accessToken,
+  trackingToken,
   onCallRider,
   onShare,
 }: OrderTrackingMapProps) {
@@ -199,29 +222,6 @@ export function OrderTrackingMap({
   const riderManaged = !!order?.riderManaged;
   const delivered = !!order?.status?.delivered;
 
-  const fetchRiderLocation = useCallback(async () => {
-    if (!riderManaged || !orderCode) return;
-    try {
-      const res = await fetch(`/api/orders/${encodeURIComponent(orderCode)}/rider-location`, {
-        cache: "no-store",
-        credentials: "same-origin",
-      });
-      if (!res.ok) return;
-      const data = await res.json();
-      if (data.location) {
-        setRiderLocation(data.location);
-        const m = mapInstanceRef.current;
-        if (m && riderMarkerRef.current && riderLocation) {
-          riderMarkerRef.current.setLatLng([riderLocation.latitude, riderLocation.longitude] as L.LatLngTuple);
-          m.panTo([riderLocation.latitude, riderLocation.longitude], { animate: true, duration: 1 });
-          updateRoute(m);
-        }
-      }
-    } catch {
-      // Swallow transient failures; next poll retries.
-    }
-  }, [orderCode, riderManaged, setRiderLocation]);
-
   const pollInterval = useRef<ReturnType<typeof setTimeout> | null>(null);
   const stopPolling = useCallback(() => {
     if (pollInterval.current) {
@@ -230,17 +230,51 @@ export function OrderTrackingMap({
     }
   }, []);
 
-  const updateRoute = (m: LMap) => {
-    if (!riderLocation || !restaurantMarkerRef.current || !customerMarkerRef.current || !riderMarkerRef.current) return;
-    const restaurantLatLng = [restaurant.lat, restaurant.lng] as L.LatLngTuple;
-    const customerLatLng = [customer.lat, customer.lng] as L.LatLngTuple;
-    const riderLatLng = [riderLocation.latitude, riderLocation.longitude] as L.LatLngTuple;
+  const updateRoute = useCallback((next: RiderLocation) => {
+    const m = mapInstanceRef.current;
+    if (!m || !restaurantMarkerRef.current || !customerMarkerRef.current || !riderMarkerRef.current) return;
+    const restaurantLatLng = [restaurantLat, restaurantLng] as L.LatLngTuple;
+    const customerLatLng = [customerLat, customerLng] as L.LatLngTuple;
+    const riderLatLng = [next.latitude, next.longitude] as L.LatLngTuple;
     restaurantMarkerRef.current.setLatLng(restaurantLatLng);
     customerMarkerRef.current.setLatLng(customerLatLng);
     riderMarkerRef.current.setLatLng(riderLatLng);
+    riderMarkerRef.current.setIcon(
+      riderIcon(
+        next.headingDegrees ??
+          bearingDeg(
+            { lat: next.latitude, lng: next.longitude },
+            { lat: customerLat, lng: customerLng },
+          ),
+      ),
+    );
     routeLineRef.current?.setLatLngs([restaurantLatLng, riderLatLng, customerLatLng]);
-    m.fitBounds(latLngBounds([restaurantLatLng, customerLatLng]), { padding: [60, 60] });
-  };
+    m.panTo(riderLatLng, { animate: true, duration: 1 });
+    m.invalidateSize();
+  }, [restaurantLat, restaurantLng, customerLat, customerLng]);
+
+  const fetchRiderLocation = useCallback(async () => {
+    if (!riderManaged || !orderCode) return;
+    try {
+      const headers: Record<string, string> = {};
+      if (accessToken) headers["x-order-token"] = accessToken;
+      if (trackingToken) headers["x-tracking-token"] = trackingToken;
+      const res = await fetch(`/api/orders/${encodeURIComponent(orderCode)}/rider-location`, {
+        headers,
+        cache: "no-store",
+        credentials: "same-origin",
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.location) {
+        const next = data.location as RiderLocation;
+        setRiderLocation(next);
+        updateRoute(next);
+      }
+    } catch {
+      // Swallow transient failures; next poll retries.
+    }
+  }, [orderCode, riderManaged, accessToken, trackingToken, updateRoute]);
 
   useEffect(() => {
     if (!riderManaged || delivered || !visible) {
@@ -256,9 +290,9 @@ export function OrderTrackingMap({
   }, [riderManaged, delivered, orderCode, visible, fetchRiderLocation, stopPolling]);
 
   // Initialize the Leaflet map ONCE when the div ref is set.
-  // Empty deps = runs once on mount. Uses mapDivRef.current (set before effects run).
+  // Refs keep the map independent of prop changes after mount.
   useEffect(() => {
-    if (!mapDivRef.current || mapInstanceRef.current) return;
+    if (!mapDivRef.current || mapInstanceRef.current || typeof window === "undefined") return;
     const m = L.map(mapDivRef.current, {
       center: [(restaurant.lat + customer.lat) / 2, (restaurant.lng + customer.lng) / 2] as L.LatLngTuple,
       zoom: 14,
@@ -272,19 +306,9 @@ export function OrderTrackingMap({
     restaurantMarkerRef.current = L.marker([restaurant.lat, restaurant.lng] as L.LatLngTuple).addTo(m).bindPopup(order.restaurantName);
     customerMarkerRef.current = L.marker([customer.lat, customer.lng] as L.LatLngTuple).addTo(m).bindPopup(order.addressLabel);
 
-    const riderIcon = LDivIcon({
-      className: "rider-icon",
-      html: `
-        <div style="transform: rotate(${heading}deg); display: flex; align-items: center; justify-content: center;">
-          <div style="width: 20px; height: 20px; border-radius: 50%; background-color: #ff7a59; border: 2.5px solid #1a0e08; position: relative;">
-            <div style="position: absolute; inset: 0; border-radius: 50%; background-color: #fff8ee; opacity: 0.95;"></div>
-          </div>
-        </div>
-      `,
-      iconSize: [20, 20],
-      iconAnchor: [10, 10],
-    });
-    riderMarkerRef.current = L.marker([riderLat, riderLng] as L.LatLngTuple, { icon: riderIcon }).addTo(m);
+    riderMarkerRef.current = L.marker([riderLat, riderLng] as L.LatLngTuple, {
+      icon: riderIcon(heading),
+    }).addTo(m);
 
     routeLineRef.current = L.polyline(
       [[restaurant.lat, restaurant.lng], [riderLat, riderLng], [customer.lat, customer.lng]] as L.LatLngTuple[],
@@ -297,7 +321,7 @@ export function OrderTrackingMap({
       if (m) m.remove();
       mapInstanceRef.current = null;
     };
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Guard: if order is missing required fields, render nothing (after hooks).
   if (!order || !order.code || !order.restaurantName || !order.status) return null;
@@ -315,9 +339,10 @@ export function OrderTrackingMap({
   const pct = Math.round(progress * 100);
 
   return (
-    <div className="glass-strong relative overflow-hidden rounded-[28px] lg:h-auto lg:min-h-[560px]">
+    <div className="glass-strong relative min-h-[420px] overflow-hidden rounded-[28px] lg:h-auto lg:min-h-[560px]">
       <div
         id="tracking-map"
+        className="absolute inset-0 h-full w-full"
         ref={(el) => {
           mapDivRef.current = el as HTMLDivElement | null;
         }}

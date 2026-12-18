@@ -3,7 +3,15 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useState, type ChangeEvent, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useState,
+  type ChangeEvent,
+  type ComponentProps,
+  type ComponentType,
+  type FormEvent,
+} from "react";
 import {
   BadgeCheck,
   Ban,
@@ -25,7 +33,6 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { InvoiceLink } from "@/components/order-success";
-import { OrderTrackingMap } from "@/components/order-tracking-map";
 import { RollingNumber } from "@/components/motion-primitives";
 import { OrderSupport, OrderSupportFallback } from "@/components/order-support";
 import { orderItemLineTotalCents } from "@/db/schema";
@@ -50,6 +57,10 @@ import { buildReorderLines, menuItemsFromPayload } from "@/lib/reorder-core";
 import { useToast } from "@/lib/toast";
 
 const REVIEW_PHOTO_ACCEPT = "image/jpeg,image/png,image/webp";
+
+type OrderTrackingMapProps = ComponentProps<
+  typeof import("@/components/order-tracking-map").OrderTrackingMap
+>;
 
 /* Canonical Marketplace stage keys — always rendered from the server-provided
    `status.stages`, never re-derived in a component (Phase 5 mapping rule). */
@@ -126,6 +137,23 @@ export function TrackingView({
   const [reviewError, setReviewError] = useState("");
   const [reviewNotice, setReviewNotice] = useState("");
   const [codeCopied, setCodeCopied] = useState(false);
+  const [OrderTrackingMap, setOrderTrackingMap] = useState<ComponentType<OrderTrackingMapProps> | null>(null);
+
+  // Leaflet reads `window` at import time, so the map module is loaded only
+  // after hydration; the placeholder keeps SSR and the first client render identical.
+  useEffect(() => {
+    let active = true;
+    import("@/components/order-tracking-map")
+      .then((module) => {
+        if (active) setOrderTrackingMap(() => module.OrderTrackingMap);
+      })
+      .catch(() => {
+        // Keep the placeholder if the map chunk fails; the rest of tracking still works.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const copyOrderCode = useCallback(async () => {
     try {
@@ -139,7 +167,7 @@ export function TrackingView({
 
   const shareTracking = useCallback(() => {
     const url = trackingToken
-      ? `${window.location.origin}/order/${trackingToken}`
+      ? `${window.location.origin}/order/track/${trackingToken}`
       : `${window.location.origin}/order/${order.code}/track`;
     if (navigator.share) {
       void navigator.share({ title: "Track your order", text: `Track ${order.code}`, url });
@@ -513,7 +541,21 @@ export function TrackingView({
         {/* courier map — hidden when the order never reached the restaurant, since
             an animated rider would be a fiction; pickup orders show collection
             details instead of a rider-to-home route */}
-        {!neverDelivered && (isPickup ? <PickupPanel order={order} /> : <OrderTrackingMap order={order} supportAccess={supportAccess} onCallRider={callRider} onShare={shareTracking} />)}
+        {!neverDelivered &&
+          (isPickup ? (
+            <PickupPanel order={order} />
+          ) : OrderTrackingMap ? (
+            <OrderTrackingMap
+              order={order}
+              supportAccess={supportAccess}
+              accessToken={token}
+              trackingToken={trackingToken}
+              onCallRider={callRider}
+              onShare={shareTracking}
+            />
+          ) : (
+            <div className="glass-strong min-h-[420px] rounded-[28px] animate-pulse" aria-hidden />
+          ))}
 
         {/* timeline + summary */}
         <div className="space-y-6">
