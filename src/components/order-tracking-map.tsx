@@ -18,10 +18,10 @@ import { RollingNumber, useReducedMotion } from "@/components/motion-primitives"
 
 const STALE_SECONDS = 180;
 
-// Dark-themed tile layer for premium look (CartoDB Dark Matter)
-const OSM_TILE_URL = "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png";
+// Free tile layer for open street map (no API key required)
+const OSM_TILE_URL = "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
 const OSM_ATTRIBUTION =
-  '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors, &copy; <a href="https://carto.com/attributions">CARTO</a>';
+  '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
 
 if (typeof window !== "undefined") {
   L.Icon.Default.mergeOptions({
