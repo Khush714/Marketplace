@@ -24,8 +24,6 @@ const OSM_TILE_URL = "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
 const OSM_ATTRIBUTION =
   '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
 
-// Point Leaflet's default marker images at the public copies so
-// marker-icon.png / marker-shadow.png resolve correctly.
 L.Icon.Default.mergeOptions({
   iconUrl: "/images/marker-icon.png",
   iconRetinaUrl: "/images/marker-icon-2x.png",
@@ -174,7 +172,6 @@ export function OrderTrackingMap({
   const routeLineRef = useRef<LPolyline | null>(null);
   const restaurantMarkerRef = useRef<LMarker | null>(null);
   const customerMarkerRef = useRef<LMarker | null>(null);
-  const mapInitializedRef = useRef(false);
 
   // --- Real coordinates from the order ---
   const restaurantLat: number = order?.restaurantLocation?.latitude ?? 21.7053;
@@ -258,11 +255,10 @@ export function OrderTrackingMap({
     };
   }, [riderManaged, delivered, orderCode, visible, fetchRiderLocation, stopPolling]);
 
-  // Initialize the Leaflet map once when the div ref is set.
-  // Depends ONLY on mapDivRef and static restaurant/customer positions —
-  // NOT on rider position (which changes every poll).
+  // Initialize the Leaflet map ONCE when the div ref is set.
+  // Empty deps = runs once on mount. Uses mapDivRef.current (set before effects run).
   useEffect(() => {
-    if (!mapDivRef.current || mapInstanceRef.current || mapInitializedRef.current) return;
+    if (!mapDivRef.current || mapInstanceRef.current) return;
     const m = L.map(mapDivRef.current, {
       center: [(restaurant.lat + customer.lat) / 2, (restaurant.lng + customer.lng) / 2] as L.LatLngTuple,
       zoom: 14,
@@ -280,7 +276,7 @@ export function OrderTrackingMap({
       className: "rider-icon",
       html: `
         <div style="transform: rotate(${heading}deg); display: flex; align-items: center; justify-content: center;">
-          <div style="width: 20px; height: 20px; border-radius: 50%; background-color: ${heading != null ? "#ff7a59" : "#9ca3af"}; border: 2.5px solid #1a0e08; position: relative;">
+          <div style="width: 20px; height: 20px; border-radius: 50%; background-color: #ff7a59; border: 2.5px solid #1a0e08; position: relative;">
             <div style="position: absolute; inset: 0; border-radius: 50%; background-color: #fff8ee; opacity: 0.95;"></div>
           </div>
         </div>
@@ -300,26 +296,8 @@ export function OrderTrackingMap({
     return () => {
       if (m) m.remove();
       mapInstanceRef.current = null;
-      mapInitializedRef.current = false;
     };
-  }, [mapDivRef.current, restaurant.lat, restaurant.lng, customer.lat, customer.lng, order.restaurantName, order.addressLabel]);
-
-  // Update rider marker position whenever riderLocation changes.
-  // This does NOT recreate the map; it only moves the existing marker.
-  useEffect(() => {
-    const m = mapInstanceRef.current;
-    if (!m || !riderLocation || !riderMarkerRef.current) return;
-    riderMarkerRef.current.setLatLng([riderLocation.latitude, riderLocation.longitude] as L.LatLngTuple);
-    const routeLine = routeLineRef.current;
-    if (routeLine) {
-      routeLine.setLatLngs([
-        [restaurant.lat, restaurant.lng],
-        [riderLocation.latitude, riderLocation.longitude],
-        [customer.lat, customer.lng],
-      ]);
-    }
-    m.panTo([riderLocation.latitude, riderLocation.longitude], { animate: true, duration: 1 });
-  }, [riderLocation, restaurant.lat, restaurant.lng, customer.lat, customer.lng]);
+  }, []);
 
   // Guard: if order is missing required fields, render nothing (after hooks).
   if (!order || !order.code || !order.restaurantName || !order.status) return null;
