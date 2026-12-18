@@ -2,17 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Bike, House, MapPin, Phone, Share2, Store } from "lucide-react";
-import L, { latLng, latLngBounds, Map as LMap, Marker as LMarker, Polyline as LPolyline, TileLayer as LTileLayer, divIcon as LDivIcon, circleMarker as LCircleMarker } from "leaflet";
+import L, { latLngBounds, Map as LMap, Marker as LMarker, Polyline as LPolyline, TileLayer as LTileLayer, divIcon as LDivIcon } from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { cn } from "@/lib/domain";
-
-// Point Leaflet's default marker images at the public copies so
-// marker-icon.png / marker-shadow.png resolve correctly.
-L.Icon.Default.mergeOptions({
-  iconUrl: "/images/marker-icon.png",
-  iconRetinaUrl: "/images/marker-icon-2x.png",
-  shadowUrl: "/images/marker-shadow.png",
-});
 import {
   bearingDeg,
   clamp01,
@@ -31,6 +23,12 @@ const STALE_SECONDS = 180;
 const OSM_TILE_URL = "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
 const OSM_ATTRIBUTION =
   '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+
+L.Icon.Default.mergeOptions({
+  iconUrl: "/images/marker-icon.png",
+  iconRetinaUrl: "/images/marker-icon-2x.png",
+  shadowUrl: "/images/marker-shadow.png",
+});
 
 interface RiderLocation {
   latitude: number;
@@ -256,9 +254,9 @@ export function OrderTrackingMap({
     };
   }, [riderManaged, delivered, orderCode, visible, fetchRiderLocation, stopPolling]);
 
-  const isStale = riderLocation ? riderLocation.staleSeconds > STALE_SECONDS : true;
-  const isOnline = riderLocation && !isStale;
-
+  // Initialize the Leaflet map once when the div ref is set.
+  // Depends ONLY on mapDivRef and initial restaurant/customer positions —
+  // NOT on rider position (which changes every poll).
   useEffect(() => {
     if (!mapDivRef.current || mapInstanceRef.current) return;
     const m = L.map(mapDivRef.current, {
@@ -278,7 +276,7 @@ export function OrderTrackingMap({
       className: "rider-icon",
       html: `
         <div style="transform: rotate(${heading}deg); display: flex; align-items: center; justify-content: center;">
-          <div style="width: 20px; height: 20px; border-radius: 50%; background-color: ${isOnline ? "var(--color-ember-400)" : "var(--color-cream-600)"}; border: 2.5px solid #1a0e08; position: relative;">
+          <div style="width: 20px; height: 20px; border-radius: 50%; background-color: ${heading != null ? (heading === heading ? "#ff7a59" : "#9ca3af") : "#9ca3af"}; border: 2.5px solid #1a0e08; position: relative;">
             <div style="position: absolute; inset: 0; border-radius: 50%; background-color: #fff8ee; opacity: 0.95;"></div>
           </div>
         </div>
@@ -299,11 +297,13 @@ export function OrderTrackingMap({
       if (m) m.remove();
       mapInstanceRef.current = null;
     };
-  }, [restaurant, customer, order, orderCode, order.restaurantName, order.addressLabel, riderLat, riderLng, heading, isOnline]);
+  }, [mapDivRef.current, restaurant, customer, order.restaurantName, order.addressLabel]);
 
   // Guard: if order is missing required fields, render nothing (after hooks).
   if (!order || !order.code || !order.restaurantName || !order.status) return null;
 
+  const isStale = riderLocation ? riderLocation.staleSeconds > STALE_SECONDS : true;
+  const isOnline = riderLocation && !isStale;
   const distanceKm = distanceToCustomerKm(
     riderLocation ? { lat: riderLocation.latitude, lng: riderLocation.longitude } : null,
     customer,
