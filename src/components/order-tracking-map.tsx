@@ -281,7 +281,51 @@ export function OrderTrackingMap({
       es.close();
       eventSourceRef.current = null;
     };
-  }, [orderCode, riderManaged, delivered, order.restaurantName, order.addressLabel, accessToken, trackingToken, updateRoute]);
+  }, [orderCode, riderManaged, delivered, accessToken, trackingToken, updateRoute]);
+
+  // Initialize the Leaflet map ONCE when the div ref is set.
+  // Depends ONLY on mapDivRef.current — never re-runs on rider updates.
+  useEffect(() => {
+    if (!mapDivRef.current || mapInstanceRef.current) return;
+    const m = L.map(mapDivRef.current, {
+      center: [(restaurantLat + customerLat) / 2, (restaurantLng + customerLng) / 2] as L.LatLngTuple,
+      zoom: 14,
+      zoomControl: false,
+      attributionControl: false,
+    });
+    mapInstanceRef.current = m;
+
+    L.tileLayer(OSM_TILE_URL, { attribution: OSM_ATTRIBUTION }).addTo(m);
+
+    restaurantMarkerRef.current = L.marker([restaurantLat, restaurantLng] as L.LatLngTuple).addTo(m).bindPopup(order.restaurantName);
+    customerMarkerRef.current = L.marker([customerLat, customerLng] as L.LatLngTuple).addTo(m).bindPopup(order.addressLabel);
+
+    const riderIcon = LDivIcon({
+      className: "rider-icon",
+      html: `
+        <div style="transform: rotate(${heading}deg); display: flex; align-items: center; justify-content: center;">
+          <div style="width: 20px; height: 20px; border-radius: 50%; background-color: #ff7a59; border: 2.5px solid #1a0e08; position: relative;">
+            <div style="position: absolute; inset: 0; border-radius: 50%; background-color: #fff8ee; opacity: 0.95;"></div>
+          </div>
+        </div>
+      `,
+      iconSize: [20, 20],
+      iconAnchor: [10, 10],
+    });
+    riderMarkerRef.current = L.marker([riderLat, riderLng] as L.LatLngTuple, { icon: riderIcon }).addTo(m);
+
+    routeLineRef.current = L.polyline(
+      [[restaurant.lat, restaurant.lng], [riderLat, riderLng], [customer.lat, customer.lng]] as L.LatLngTuple[],
+      { color: "#ff7a59", weight: 3 }
+    ).addTo(m);
+
+    m.fitBounds(latLngBounds([[restaurant.lat, restaurant.lng], [customer.lat, customer.lng]]), { padding: [60, 60] });
+
+    return () => {
+      if (m) m.remove();
+      mapInstanceRef.current = null;
+    };
+  }, []);
 
   // Guard: if order is missing required fields, render nothing (after hooks).
   if (!order || !order.code || !order.restaurantName || !order.status) return null;
@@ -305,6 +349,7 @@ export function OrderTrackingMap({
         ref={(el) => {
           mapDivRef.current = el as HTMLDivElement | null;
         }}
+        className="absolute inset-0 h-full w-full"
       />
 
       {/* origin / destination chips */}
