@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bike, House, MapPin, Phone, Share2, Store } from "lucide-react";
+import { Bike, House, MapPin, Phone, Share2, Star, Store } from "lucide-react";
 import L, { latLngBounds, Map as LMap, Marker as LMarker, Polyline as LPolyline, TileLayer as LTileLayer, divIcon as LDivIcon } from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { cn } from "@/lib/domain";
@@ -14,14 +14,14 @@ import {
   type LatLng as CoreLatLng,
 } from "@/lib/tracking-map-core";
 import { useDocumentVisible } from "@/lib/order-access";
-import { usePerformanceMode } from "@/lib/performance-mode";
 import { RollingNumber, useReducedMotion } from "@/components/motion-primitives";
 
 const STALE_SECONDS = 180;
 
-const OSM_TILE_URL = "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
+// Dark-themed tile layer for premium look (CartoDB Dark Matter)
+const OSM_TILE_URL = "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png";
 const OSM_ATTRIBUTION =
-  '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+  '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors, &copy; <a href="https://carto.com/attributions">CARTO</a>';
 
 if (typeof window !== "undefined") {
   L.Icon.Default.mergeOptions({
@@ -80,8 +80,9 @@ function riderIcon(heading: number): L.DivIcon {
     className: "rider-icon",
     html: `
       <div style="transform: rotate(${heading}deg); display: flex; align-items: center; justify-content: center;">
-        <div style="width: 20px; height: 20px; border-radius: 50%; background-color: #ff7a59; border: 2.5px solid #1a0e08; position: relative;">
-          <div style="position: absolute; inset: 0; border-radius: 50%; background-color: #fff8ee; opacity: 0.95;"></div>
+        <div class="rider-shadow" style="width: 24px; height: 24px; border-radius: 50%; background: #ff7a59; opacity: 0.4; position: absolute;"></div>
+        <div style="width: 20px; height: 20px; border-radius: 50%; background-color: #ff7a59; border: 3px solid #fff; position: relative; box-shadow: 0 0 10px rgba(255, 122, 89, 0.6);">
+          <div style="position: absolute; inset: 0; border-radius: 50%; background-color: #fff8ee; opacity: 1;"></div>
         </div>
       </div>
     `,
@@ -184,7 +185,6 @@ export function OrderTrackingMap({
   onShare,
 }: OrderTrackingMapProps) {
   const reduced = useReducedMotion();
-  const { mode } = usePerformanceMode();
   const visible = useDocumentVisible();
 
   const [riderLocation, setRiderLocation] = useState<RiderLocation | null>(null);
@@ -195,6 +195,7 @@ export function OrderTrackingMap({
   const restaurantMarkerRef = useRef<LMarker | null>(null);
   const customerMarkerRef = useRef<LMarker | null>(null);
   const eventSourceRef = useRef<EventSource | null>(null);
+  const lastRiderPosRef = useRef<[number, number] | null>(null);
 
   // --- Real coordinates from the order ---
   const restaurantLat: number = order?.restaurantLocation?.latitude ?? 21.7053;
@@ -284,7 +285,6 @@ export function OrderTrackingMap({
   }, [orderCode, riderManaged, delivered, accessToken, trackingToken, updateRoute]);
 
   // Initialize the Leaflet map ONCE when the div ref is set.
-  // Depends ONLY on mapDivRef.current — never re-runs on rider updates.
   useEffect(() => {
     if (!mapDivRef.current || mapInstanceRef.current) return;
     const m = L.map(mapDivRef.current, {
@@ -292,6 +292,10 @@ export function OrderTrackingMap({
       zoom: 14,
       zoomControl: false,
       attributionControl: false,
+      touchZoom: true,
+      scrollWheelZoom: false,
+      doubleClickZoom: false,
+      boxZoom: false,
     });
     mapInstanceRef.current = m;
 
@@ -304,8 +308,8 @@ export function OrderTrackingMap({
       className: "rider-icon",
       html: `
         <div style="transform: rotate(${heading}deg); display: flex; align-items: center; justify-content: center;">
-          <div style="width: 20px; height: 20px; border-radius: 50%; background-color: #ff7a59; border: 2.5px solid #1a0e08; position: relative;">
-            <div style="position: absolute; inset: 0; border-radius: 50%; background-color: #fff8ee; opacity: 0.95;"></div>
+          <div style="width: 20px; height: 20px; border-radius: 50%; background-color: #ff7a59; border: 3px solid #fff; position: relative; box-shadow: 0 0 10px rgba(255, 122, 89, 0.6);">
+            <div style="position: absolute; inset: 0; border-radius: 50%; background-color: #fff8ee; opacity: 1;"></div>
           </div>
         </div>
       `,
@@ -316,7 +320,7 @@ export function OrderTrackingMap({
 
     routeLineRef.current = L.polyline(
       [[restaurant.lat, restaurant.lng], [riderLat, riderLng], [customer.lat, customer.lng]] as L.LatLngTuple[],
-      { color: "#ff7a59", weight: 3 }
+      { color: "#ff7a59", weight: 3, opacity: 0.8, dashArray: "6, 6" }
     ).addTo(m);
 
     m.fitBounds(latLngBounds([[restaurant.lat, restaurant.lng], [customer.lat, customer.lng]]), { padding: [60, 60] });
@@ -344,6 +348,7 @@ export function OrderTrackingMap({
 
   return (
     <div className="glass-strong relative overflow-hidden rounded-[28px] lg:h-auto lg:min-h-[560px]">
+      {/* Map container */}
       <div
         id="tracking-map"
         ref={(el) => {
@@ -376,6 +381,22 @@ export function OrderTrackingMap({
           />
           <span className="text-[10px] font-bold text-cream-300">
             {isOnline ? "Rider live" : riderLocation ? "Location stale" : "No rider location"}
+          </span>
+        </div>
+      )}
+
+      {/* rider info card */}
+      {order.riderManaged && riderLocation && order.riderName && (
+        <div className="absolute right-4 top-[48px] flex items-center gap-2 rounded-full bg-black/60 px-3 py-1.5 backdrop-blur-md border border-white/10">
+          <div className="relative grid size-9 place-items-center rounded-full bg-black/40 px-2 py-1.5 border border-white/10">
+            <Bike className="size-4 text-cream-50" />
+            <span className="absolute -right-1 -top-1 flex size-2.5">
+              <span className="animate-dot-ping absolute inline-flex h-full w-full rounded-full bg-mint-400" />
+              <span className="relative inline-flex size-2 rounded-full bg-mint-400" />
+            </span>
+          </div>
+          <span className="text-[10px] font-bold text-cream-50 truncate max-w-[120px]">
+            {order.riderName}
           </span>
         </div>
       )}
