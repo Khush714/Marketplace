@@ -77,8 +77,9 @@ export async function POST(req: NextRequest, context: RouteContext) {
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {
+    console.error("[approve schedule request]", error);
     return NextResponse.json(
-      { ok: false, error: "Unable to approve request." },
+      { ok: false, error: "Unable to approve request.", detail: error instanceof Error ? error.message : String(error) },
       { status: 500, headers: { "Cache-Control": "no-store" } },
     );
   }
