@@ -5,6 +5,14 @@ import { Bike, House, MapPin, Phone, Share2, Store } from "lucide-react";
 import L, { latLng, latLngBounds, Map as LMap, Marker as LMarker, Polyline as LPolyline, TileLayer as LTileLayer, divIcon as LDivIcon, circleMarker as LCircleMarker } from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { cn } from "@/lib/domain";
+
+// Point Leaflet's default marker images at the public copies so
+// marker-icon.png / marker-shadow.png resolve correctly.
+L.Icon.Default.mergeOptions({
+  iconUrl: "/images/marker-icon.png",
+  iconRetinaUrl: "/images/marker-icon-2x.png",
+  shadowUrl: "/images/marker-shadow.png",
+});
 import {
   bearingDeg,
   clamp01,
@@ -160,7 +168,8 @@ export function OrderTrackingMap({
   const visible = useDocumentVisible();
 
   const [riderLocation, setRiderLocation] = useState<RiderLocation | null>(null);
-  const mapRef = useRef<LMap | null>(null);
+  const mapDivRef = useRef<HTMLDivElement | null>(null);
+  const mapInstanceRef = useRef<LMap | null>(null);
   const riderMarkerRef = useRef<LMarker | null>(null);
   const routeLineRef = useRef<LPolyline | null>(null);
   const restaurantMarkerRef = useRef<LMarker | null>(null);
@@ -202,7 +211,7 @@ export function OrderTrackingMap({
       const data = await res.json();
       if (data.location) {
         setRiderLocation(data.location);
-        const m = mapRef.current;
+        const m = mapInstanceRef.current;
         if (m && riderMarkerRef.current && riderLocation) {
           riderMarkerRef.current.setLatLng([riderLocation.latitude, riderLocation.longitude] as L.LatLngTuple);
           m.panTo([riderLocation.latitude, riderLocation.longitude], { animate: true, duration: 1 });
@@ -247,11 +256,54 @@ export function OrderTrackingMap({
     };
   }, [riderManaged, delivered, orderCode, visible, fetchRiderLocation, stopPolling]);
 
+  const isStale = riderLocation ? riderLocation.staleSeconds > STALE_SECONDS : true;
+  const isOnline = riderLocation && !isStale;
+
+  useEffect(() => {
+    if (!mapDivRef.current || mapInstanceRef.current) return;
+    const m = L.map(mapDivRef.current, {
+      center: [(restaurant.lat + customer.lat) / 2, (restaurant.lng + customer.lng) / 2] as L.LatLngTuple,
+      zoom: 14,
+      zoomControl: false,
+      attributionControl: false,
+    });
+    mapInstanceRef.current = m;
+
+    L.tileLayer(OSM_TILE_URL, { attribution: OSM_ATTRIBUTION }).addTo(m);
+
+    restaurantMarkerRef.current = L.marker([restaurant.lat, restaurant.lng] as L.LatLngTuple).addTo(m).bindPopup(order.restaurantName);
+    customerMarkerRef.current = L.marker([customer.lat, customer.lng] as L.LatLngTuple).addTo(m).bindPopup(order.addressLabel);
+
+    const riderIcon = LDivIcon({
+      className: "rider-icon",
+      html: `
+        <div style="transform: rotate(${heading}deg); display: flex; align-items: center; justify-content: center;">
+          <div style="width: 20px; height: 20px; border-radius: 50%; background-color: ${isOnline ? "var(--color-ember-400)" : "var(--color-cream-600)"}; border: 2.5px solid #1a0e08; position: relative;">
+            <div style="position: absolute; inset: 0; border-radius: 50%; background-color: #fff8ee; opacity: 0.95;"></div>
+          </div>
+        </div>
+      `,
+      iconSize: [20, 20],
+      iconAnchor: [10, 10],
+    });
+    riderMarkerRef.current = L.marker([riderLat, riderLng] as L.LatLngTuple, { icon: riderIcon }).addTo(m);
+
+    routeLineRef.current = L.polyline(
+      [[restaurant.lat, restaurant.lng], [riderLat, riderLng], [customer.lat, customer.lng]] as L.LatLngTuple[],
+      { color: "#ff7a59", weight: 3 }
+    ).addTo(m);
+
+    m.fitBounds(latLngBounds([[restaurant.lat, restaurant.lng], [customer.lat, customer.lng]]), { padding: [60, 60] });
+
+    return () => {
+      if (m) m.remove();
+      mapInstanceRef.current = null;
+    };
+  }, [restaurant, customer, order, orderCode, order.restaurantName, order.addressLabel, riderLat, riderLng, heading, isOnline]);
+
   // Guard: if order is missing required fields, render nothing (after hooks).
   if (!order || !order.code || !order.restaurantName || !order.status) return null;
 
-  const isStale = riderLocation ? riderLocation.staleSeconds > STALE_SECONDS : true;
-  const isOnline = riderLocation && !isStale;
   const distanceKm = distanceToCustomerKm(
     riderLocation ? { lat: riderLocation.latitude, lng: riderLocation.longitude } : null,
     customer,
@@ -267,40 +319,7 @@ export function OrderTrackingMap({
       <div
         id="tracking-map"
         ref={(el) => {
-          if (!el || mapRef.current) return;
-          const m = L.map(el, {
-            center: [(restaurant.lat + customer.lat) / 2, (restaurant.lng + customer.lng) / 2] as L.LatLngTuple,
-            zoom: 14,
-            zoomControl: false,
-            attributionControl: false,
-          });
-          mapRef.current = m;
-
-          L.tileLayer(OSM_TILE_URL, { attribution: OSM_ATTRIBUTION }).addTo(m);
-
-          restaurantMarkerRef.current = L.marker([restaurant.lat, restaurant.lng] as L.LatLngTuple).addTo(m).bindPopup(order.restaurantName);
-          customerMarkerRef.current = L.marker([customer.lat, customer.lng] as L.LatLngTuple).addTo(m).bindPopup(order.addressLabel);
-
-          const riderIcon = LDivIcon({
-            className: "rider-icon",
-            html: `
-              <div style="transform: rotate(${heading}deg); display: flex; align-items: center; justify-content: center;">
-                <div style="width: 20px; height: 20px; border-radius: 50%; background-color: ${isOnline ? "var(--color-ember-400)" : "var(--color-cream-600)"}; border: 2.5px solid #1a0e08; position: relative;">
-                  <div style="position: absolute; inset: 0; border-radius: 50%; background-color: #fff8ee; opacity: 0.95;"></div>
-                </div>
-              </div>
-            `,
-            iconSize: [20, 20],
-            iconAnchor: [10, 10],
-          });
-          riderMarkerRef.current = L.marker([riderLat, riderLng] as L.LatLngTuple, { icon: riderIcon }).addTo(m);
-
-          routeLineRef.current = L.polyline(
-            [[restaurant.lat, restaurant.lng], [riderLat, riderLng], [customer.lat, customer.lng]] as L.LatLngTuple[],
-            { color: "#ff7a59", weight: 3 }
-          ).addTo(m);
-
-          m.fitBounds(latLngBounds([[restaurant.lat, restaurant.lng], [customer.lat, customer.lng]]), { padding: [60, 60] });
+          mapDivRef.current = el as HTMLDivElement | null;
         }}
       />
 
