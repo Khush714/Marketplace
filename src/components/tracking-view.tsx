@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { useCallback, useState, type ChangeEvent, type FormEvent } from "react";
 import {
   BadgeCheck,
   Ban,
@@ -25,6 +25,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { InvoiceLink } from "@/components/order-success";
+import { OrderTrackingMap } from "@/components/order-tracking-map";
 import { RollingNumber } from "@/components/motion-primitives";
 import { OrderSupport, OrderSupportFallback } from "@/components/order-support";
 import { orderItemLineTotalCents } from "@/db/schema";
@@ -40,7 +41,6 @@ import {
   fetchOrderByTrackingToken,
   fetchPublicOrder,
   orderAuthHeaders,
-  useDocumentVisible,
   useOrderPoll,
 } from "@/lib/order-access";
 import { MAX_REVIEW_CHARS } from "@/lib/order-feedback";
@@ -63,11 +63,6 @@ const STAGE_ICONS: Record<string, LucideIcon> = {
   cancelled: XCircle,
   rejected: Ban,
 };
-
-interface Pt {
-  x: number;
-  y: number;
-}
 
 type CancelState =
   | { kind: "idle" }
@@ -141,6 +136,19 @@ export function TrackingView({
       // Clipboard may be unavailable; the code remains visible for manual copy.
     }
   }, [order.code]);
+
+  const shareTracking = useCallback(() => {
+    const url = trackingToken
+      ? `${window.location.origin}/order/${trackingToken}`
+      : `${window.location.origin}/order/${order.code}/track`;
+    if (navigator.share) {
+      void navigator.share({ title: "Track your order", text: `Track ${order.code}`, url });
+    } else {
+      void navigator.clipboard.writeText(url).then(() => {
+        toast("Tracking link copied", { sub: "Share it with anyone" });
+      });
+    }
+  }, [trackingToken, order.code, toast]);
 
   /* Live polling — the engine behind status updates.
      Stops on its own once the order reaches a terminal stage, and while the tab
@@ -492,7 +500,7 @@ export function TrackingView({
         {/* courier map — hidden when the order never reached the restaurant, since
             an animated rider would be a fiction; pickup orders show collection
             details instead of a rider-to-home route */}
-        {!neverDelivered && (isPickup ? <PickupPanel order={order} /> : <CourierMap order={order} />)}
+        {!neverDelivered && (isPickup ? <PickupPanel order={order} /> : <OrderTrackingMap order={order} supportAccess={supportAccess} onShare={shareTracking} />)}
 
         {/* timeline + summary */}
         <div className="space-y-6">
@@ -1117,304 +1125,4 @@ function PickupPanel({ order }: { order: PublicOrder }) {
   );
 }
 
-/* ------------------------------ courier map ------------------------------ */
 
-/** Street-grid route: restaurant → rider → customer, Manhattan-style along real
-   road segments rather than a synthetic Bezier curve. Coordinates sit inside
-   the SVG viewBox (0 0 400 300) and trace a plausible Bharuch, Gujarat route
-   from the restaurant (Old City area) to the delivery address. */
-const ROUTE_POINTS = [
-  { x: 52, y: 236 },  // restaurant
-  { x: 52, y: 180 },
-  { x: 180, y: 180 },
-  { x: 180, y: 100 },
-  { x: 352, y: 100 },
-  { x: 352, y: 78 },  // customer
-] as const;
-
-/** Total route distance in SVG units (approximated as ~3.5 km for the service area). */
-const ROUTE_DISTANCE_KM = 3.5;
-
-/** Follower lerp factors — smaller = further behind the rider. */
-const TRAIL_LERP = [0.34, 0.22, 0.13];
-const TRAIL_RADIUS = [7, 5.5, 4];
-
-/** Fraction of the remaining gap closed per frame. */
-const RIDER_LERP = 0.035;
-/** Remaining gap, as a fraction of route length, below which the rider has arrived. */
-const ARRIVED_EPS = 0.00003;
-
-/** Clamp a route-length lookup to the drawn path. */
-const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
-
-/** Build an SVG path string from the street-grid route points. */
-function buildRouteD(): string {
-  const [first, ...rest] = ROUTE_POINTS;
-  let d = `M ${first.x} ${first.y}`;
-  for (const p of rest) d += ` L ${p.x} ${p.y}`;
-  return d;
-}
-
-const ROUTE_D = buildRouteD();
-
-/** Sample the route at a given progress fraction (0–1) by walking the segment
-   lengths, so the rider follows real street segments rather than a curve. */
-function sampleRoute(t: number): { x: number; y: number } {
-  const tt = clamp01(t);
-  if (tt <= 0) return { x: ROUTE_POINTS[0].x, y: ROUTE_POINTS[0].y };
-  if (tt >= 1) {
-    const last = ROUTE_POINTS[ROUTE_POINTS.length - 1];
-    return { x: last.x, y: last.y };
-  }
-  // Precompute segment lengths lazily.
-  const segLen: number[] = [];
-  let total = 0;
-  for (let i = 1; i < ROUTE_POINTS.length; i++) {
-    const a = ROUTE_POINTS[i - 1];
-    const b = ROUTE_POINTS[i];
-    const seg = Math.hypot(b.x - a.x, b.y - a.y);
-    segLen.push(seg);
-    total += seg;
-  }
-  const target = tt * total;
-  let acc = 0;
-  for (let i = 0; i < segLen.length; i++) {
-    if (acc + segLen[i] >= target) {
-      const a = ROUTE_POINTS[i];
-      const b = ROUTE_POINTS[i + 1];
-      const segT = (target - acc) / segLen[i];
-      return { x: a.x + (b.x - a.x) * segT, y: a.y + (b.y - a.y) * segT };
-    }
-    acc += segLen[i];
-  }
-  const last = ROUTE_POINTS[ROUTE_POINTS.length - 1];
-  return { x: last.x, y: last.y };
-}
-
-/**
- * Document visibility as state, so the courier loop can be torn down outright
- * when the tab is backgrounded and rebuilt when it returns.
- *
- * Browsers already throttle rAF in hidden tabs, but the callback stays
- * scheduled and its state updates still land whenever the tab is restored —
- * so a dozen queued frames replay at once on return. Gating on this also gives
- * the effect a dependency it can restart against.
- *
- * Reuses `useDocumentVisible` from lib/order-access (which the poller above
- * already subscribes to), so a visibility change registers a single listener
- * for this screen instead of two equivalent ones.
- */
-function CourierMap({ order }: { order: PublicOrder }) {
-  const target = order.status.riderProgress;
-  const initialProgress = clamp01(Math.min(1, target * 0.6));
-  const initial = sampleRoute(initialProgress);
-  const [rider, setRider] = useState<Pt | null>(initial);
-  const [trail, setTrail] = useState<Pt[]>([initial, initial, initial]);
-  const state = useRef({ t: initialProgress, rider: initial, trail: [initial, initial, initial] });
-
-  const riding = !order.status.delivered;
-  const visible = useDocumentVisible();
-
-  /* Butter-smooth lerp toward the live target along street segments, with a
-     lagging comet trail. Demand-driven: runs only while there is a gap to close
-     and stops on arrival so a parked rider does not burn CPU on a screen the
-     customer stares at. */
-  useEffect(() => {
-    let raf = 0;
-
-    const tick = () => {
-      const st = state.current;
-      const delta = target - st.t;
-
-      // Arrived — land exactly and stop with no reschedule.
-      if (Math.abs(delta) <= ARRIVED_EPS) {
-        st.t = target;
-        const p = sampleRoute(clamp01(target));
-        st.rider = p;
-        st.trail = st.trail.map(() => p);
-        setRider(p);
-        setTrail([...st.trail]);
-        return;
-      }
-
-      st.t = st.t + delta * RIDER_LERP;
-      const p = sampleRoute(clamp01(st.t));
-      st.rider = p;
-
-      // Each follower chases the one ahead of it.
-      let prev = st.rider;
-      st.trail = st.trail.map((pt, i) => {
-        const k = TRAIL_LERP[i];
-        const moved = { x: pt.x + (prev.x - pt.x) * k, y: pt.y + (prev.y - pt.y) * k };
-        prev = moved;
-        return moved;
-      });
-
-      setRider({ x: st.rider.x, y: st.rider.y });
-      setTrail([...st.trail]);
-
-      raf = requestAnimationFrame(tick);
-    };
-
-    if (riding && visible) raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [target, riding, visible]);
-
-  const progress = order.status.riderProgress;
-  const riderDistKm = Math.round(((1 - progress) * ROUTE_DISTANCE_KM) * 10) / 10;
-  const riderSpeedKmh = 18; // live speed the rider is making, km/h
-
-  return (
-    <div className="glass-strong relative h-[420px] overflow-hidden rounded-[28px] lg:h-auto lg:min-h-[560px]">
-      {/* map base — deep city night */}
-      <div className="absolute inset-0 bg-[radial-gradient(600px_500px_at_20%_20%,rgba(255,122,89,0.10),transparent_40%),radial-gradient(500px_400px_at_80%_80%,rgba(79,227,172,0.08),transparent_40%),linear-gradient(160deg,#0c0b10_0%,#09080c_100%)]" />
-
-      <svg viewBox="0 0 400 300" className="absolute inset-0 h-full w-full" preserveAspectRatio="xMidYMid slice" aria-hidden>
-        {/* street grid — main roads */}
-        <g stroke="rgba(255,255,255,0.06)" strokeWidth="12" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M -30 72 H 430" />
-          <path d="M -30 168 H 430" />
-          <path d="M 72 -20 V 320" />
-          <path d="M 180 -20 V 320" />
-          <path d="M 288 -20 V 320" />
-        </g>
-        {/* minor streets */}
-        <g stroke="rgba(255,255,255,0.025)" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M -30 120 H 430" />
-          <path d="M -30 216 H 430" />
-          <path d="M 126 -20 V 320" />
-          <path d="M 234 -20 V 320" />
-        </g>
-        {/* neighbourhood fills */}
-        <g fill="rgba(255,255,255,0.02)">
-          <circle cx="330" cy="216" r="44" />
-          <circle cx="66" cy="122" r="32" />
-        </g>
-
-        {/* route dashed base */}
-        <path d={ROUTE_D} fill="none" stroke="rgba(255,255,255,0.10)" strokeWidth="3" strokeLinecap="round" strokeDasharray="0.5 8" />
-        {/* drawn route glow — rider progress along real streets */}
-        <path
-          d={ROUTE_D}
-          fill="none"
-          stroke="url(#routeGrad)"
-          strokeWidth="3.5"
-          strokeLinecap="round"
-          strokeDasharray={`${Math.max(0, progress) * 1000} 1000`}
-          style={{ filter: "drop-shadow(0 0 9px rgba(255,120,70,0.75))" }}
-        />
-        <defs>
-          <linearGradient id="routeGrad" x1="0" y1="1" x2="1" y2="0">
-            <stop offset="0%" stopColor="var(--color-ember-400)" />
-            <stop offset="100%" stopColor="var(--color-chili-500)" />
-          </linearGradient>
-        </defs>
-
-        {/* comet trail behind the rider */}
-        {trail.map((p, i) => (
-          <circle
-            key={i}
-            cx={p.x}
-            cy={p.y}
-            r={TRAIL_RADIUS[i]}
-            fill="var(--color-ember-400)"
-            opacity={0.42 - i * 0.11}
-          />
-        ))}
-
-        {/* restaurant pin */}
-        <g transform="translate(52 236)">
-          <circle r="18" fill="rgba(255,122,89,0.16)" />
-          <circle r="9" fill="var(--color-chili-500)" stroke="rgba(255,255,255,0.9)" strokeWidth="2" />
-        </g>
-        {/* customer pin */}
-        <g transform="translate(352 78)">
-          <circle r="18" fill="rgba(79,227,172,0.16)" />
-          <circle r="9" fill="var(--color-mint-400)" stroke="rgba(6,40,28,0.95)" strokeWidth="2" />
-        </g>
-
-        {/* rider on the live street */}
-        {rider && (
-          <g transform={`translate(${rider.x} ${rider.y})`}>
-            <circle className="animate-glow-breathe" r="20" fill="rgba(255,178,94,0.22)" />
-            <circle r="11" fill="var(--color-ember-400)" stroke="#1a0e08" strokeWidth="2.5" />
-            <circle r="3.6" fill="#fff8ee" opacity="0.95" />
-          </g>
-        )}
-      </svg>
-
-      {/* overlay chips */}
-      <div className="absolute left-4 top-4 flex items-center gap-2 rounded-full bg-black/55 px-3.5 py-2 backdrop-blur-md border border-white/10">
-        <Store className="size-3.5 text-chili-400" />
-        <span className="text-xs font-semibold text-cream-200">{order.restaurantName}</span>
-      </div>
-      <div className="absolute right-4 top-4 flex items-center gap-2 rounded-full bg-black/55 px-3.5 py-2 backdrop-blur-md border border-white/10">
-        <House className="size-3.5 text-mint-400" />
-        <span className="text-xs font-semibold text-cream-200">{order.addressLabel}</span>
-      </div>
-
-      {/* ride telemetry strip */}
-      <div className="absolute inset-x-4 bottom-[88px] flex gap-4">
-        <div className="flex-1 rounded-xl bg-black/50 px-3.5 py-2.5 backdrop-blur-md border border-white/10">
-          <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.14em] text-cream-500 mb-1">
-            <span>Distance left</span>
-            <span className="tabular-nums text-cream-300">{riderDistKm} km</span>
-          </div>
-          <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
-            <div
-              className="h-full origin-left rounded-full bg-gradient-to-r from-ember-400 to-chili-500 transition-transform duration-[900ms] ease-[cubic-bezier(0.16,1,0.3,1)]"
-              style={{ transform: `scaleX(${progress})` }}
-            />
-          </div>
-        </div>
-        <div className="flex-1 rounded-xl bg-black/50 px-3.5 py-2.5 backdrop-blur-md border border-white/10 text-center">
-          <div className="flex items-center justify-center gap-1 text-[10px] font-bold uppercase tracking-[0.14em] text-cream-500 mb-1">
-            <Bike className="size-3.5 text-ember-400 shrink-0" />
-            <span>Rider speed</span>
-          </div>
-          <div className="tabular-nums text-xl font-bold text-cream-300">{riderSpeedKmh}</div>
-          <div className="text-[10px] text-cream-500">km/h</div>
-        </div>
-        <div className="flex-1 rounded-xl bg-black/50 px-3.5 py-2.5 backdrop-blur-md border border-white/10 text-center">
-          <div className="flex items-center justify-center text-[10px] font-bold uppercase tracking-[0.14em] text-cream-500 mb-1">
-            <span>Progress</span>
-          </div>
-          <div className="tabular-nums text-xl font-bold text-cream-300">{Math.round(progress * 100)}%</div>
-        </div>
-      </div>
-
-      {/* bottom status bar */}
-      <div className="absolute inset-x-4 bottom-4 flex items-center justify-between gap-3 rounded-2xl bg-black/60 px-4 py-3 backdrop-blur-md border border-white/10">
-        <div className="flex items-center gap-2.5">
-          <span className="grid size-9 place-items-center rounded-xl bg-gradient-to-b from-ember-400 to-chili-600 text-white shadow-glow">
-            <Bike className="size-4.5" />
-          </span>
-          <div>
-            <p key={order.status.stageKey} className="animate-jelly text-sm font-bold text-cream-50">
-              {order.status.delivered ? "Delivered" : order.status.stageLabel}
-            </p>
-            <p className="text-[11px] text-cream-500">
-              {order.status.delivered ? "Enjoy every bite" : order.status.stageSub}
-            </p>
-          </div>
-        </div>
-        {!order.status.delivered && riding && (
-          <div className="text-right">
-            <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-cream-500">ETA</p>
-            <RollingNumber
-              value={Math.max(1, Math.ceil(order.status.etaSeconds / 60))}
-              className="font-display text-lg font-bold leading-none text-ember-300"
-              format={(n) => `${n}m`}
-            />
-          </div>
-        )}
-      </div>
-
-      {/* address footer */}
-      <div className="absolute bottom-[134px] left-4 flex items-center gap-1.5 rounded-full bg-black/50 px-3 py-1.5 backdrop-blur-md border border-white/10">
-        <MapPin className="size-3 text-cream-400" />
-        <span className="max-w-[260px] truncate text-[11px] text-cream-400">{order.addressText}</span>
-      </div>
-    </div>
-  );
-}
