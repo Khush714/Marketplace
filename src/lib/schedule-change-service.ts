@@ -188,7 +188,7 @@ export async function autoApproveScheduleChange(
       .orderBy(desc(settlementSchedules.version))
       .limit(1);
     const previousCycle = (currentSchedule?.cycle as SettlementCycle | undefined) ?? requestedCycle;
-    const weeklyDay = requestedCycle === "WEEKLY" ? (request.requestedWeeklyDay ?? "FRIDAY") : null;
+    const weeklyDay = requestedCycle === "WEEKLY" ? (request.requestedWeeklyDay ?? "FRIDAY") : "FRIDAY";
     const { policy, now, processingCalendar } = await loadBoundaryInput(requestedCycle);
     const effectiveAt = scheduleChangeEffectiveDate(now, previousCycle, requestedCycle, {
       cutoffTime: policy.cutoffTime,
@@ -246,7 +246,7 @@ export async function adminApproveScheduleChange(input: {
       .orderBy(desc(settlementSchedules.version))
       .limit(1);
     const previousCycle = (currentSchedule?.cycle as SettlementCycle | undefined) ?? requestedCycle;
-    const weeklyDay = requestedCycle === "WEEKLY" ? (request.requestedWeeklyDay ?? "FRIDAY") : null;
+    const weeklyDay = requestedCycle === "WEEKLY" ? (request.requestedWeeklyDay ?? "FRIDAY") : "FRIDAY";
     const { policy, now, processingCalendar } = await loadBoundaryInput(requestedCycle);
     const boundary = scheduleChangeEffectiveDate(now, previousCycle, requestedCycle, {
       cutoffTime: policy.cutoffTime,
