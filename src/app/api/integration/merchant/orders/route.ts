@@ -106,7 +106,13 @@ export async function PATCH(req: NextRequest) {
     const body = parsed.body;
     if (!body || typeof body !== "object" || Array.isArray(body)) return cors(Response.json({ ok: false, error: "Invalid request" }, { status: 400 }), origin);
     const record = body as Record<string, unknown>;
-    const orderCode = typeof record.orderCode === "string" ? record.orderCode.trim() : "";
+    const orderCode =
+      typeof record.orderCode === "string" ? record.orderCode.trim() :
+      typeof record.orderId === "string" ? record.orderId.trim() :
+      typeof record.order_id === "string" ? record.order_id.trim() :
+      typeof record.code === "string" ? record.code.trim() :
+      typeof record.id === "string" ? record.id.trim() :
+      "";
     if (!/^[A-Za-z0-9_-]{4,64}$/.test(orderCode)) {
       return cors(Response.json({ ok: false, error: "Invalid order reference" }, { status: 400 }), origin);
     }
@@ -128,11 +134,14 @@ export async function PATCH(req: NextRequest) {
       return cors(Response.json({ ok: true, order: result.order }, { headers: { "Cache-Control": "no-store" } }), origin);
     }
 
-    const expectedStatus = typeof record.expectedStatus === "string" ? record.expectedStatus : undefined;
-    const nextStatus = typeof record.nextStatus === "string" ? record.nextStatus : typeof record.status === "string" ? record.status : undefined;
+    const nextStatus = typeof record.nextStatus === "string" ? record.nextStatus :
+      typeof record.status === "string" ? record.status :
+      typeof record.newStatus === "string" ? record.newStatus :
+      typeof record.targetStatus === "string" ? record.targetStatus :
+      undefined;
     const prepMinutes = record.prepMinutes === undefined ? undefined : Number(record.prepMinutes);
     const reason = typeof record.reason === "string" ? record.reason.trim().slice(0, 250) : "";
-    if (!/^[A-Za-z0-9_-]{4,64}$/.test(orderCode) || !nextStatus || !isStatus(nextStatus)) {
+    if (!nextStatus || !isStatus(nextStatus)) {
       return cors(Response.json({ ok: false, error: "Invalid order transition request" }, { status: 400 }), origin);
     }
 
