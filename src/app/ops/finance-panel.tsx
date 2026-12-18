@@ -28,6 +28,7 @@ type ScheduleRequest = {
   restaurantId: number;
   requestedCycle: string;
   requestedWeeklyDay: string | null;
+  requestedEffectiveAt: string | null;
   decision: string | null;
   decisionReason: string | null;
   requestedBy: string;
@@ -257,6 +258,7 @@ export function FinancePanel({ canAct, call, restaurantId }: { canAct: boolean; 
                 <tr className="border-b border-white/10 mb-3">
                   <th className="text-left font-bold text-cream-500">Restaurant</th>
                   <th className="text-left font-bold text-cream-500">Requested cycle</th>
+                  <th className="text-left font-bold text-cream-500">Effective from</th>
                   <th className="text-left font-bold text-cream-500">Requested by</th>
                   <th className="text-left font-bold text-cream-500">Created</th>
                   <th className="font-bold text-cream-500">Decision</th>
@@ -268,6 +270,7 @@ export function FinancePanel({ canAct, call, restaurantId }: { canAct: boolean; 
                   <tr key={r.id} className="border-b border-white/5">
                     <td className="font-mono text-xs font-bold text-cream-300">#{r.restaurantId}</td>
                     <td className="text-xs text-cream-400">{r.requestedCycle}</td>
+                    <td className="text-xs text-cream-400">{fmtDate(r.requestedEffectiveAt)}</td>
                     <td className="text-xs text-cream-400">{r.requestedBy}</td>
                     <td className="text-xs text-cream-400">{fmtDate(r.createdAt)}</td>
                     <td className="text-xs font-medium">
@@ -299,8 +302,12 @@ export function FinancePanel({ canAct, call, restaurantId }: { canAct: boolean; 
                             Deny
                           </button>
                         </div>
+                      ) : r.decision === "APPROVED" ? (
+                        <span className="text-[11px] text-mint-300">
+                          Approved → {r.requestedCycle}{r.requestedEffectiveAt ? ` from ${fmtDate(r.requestedEffectiveAt)}` : ""}
+                        </span>
                       ) : (
-                        <span className="text-[11px] text-cream-500">{r.decisionReason || "-"}</span>
+                        <span className="text-[11px] text-cream-500">{r.decisionReason || "Rejected"}</span>
                       )}
                     </td>
                   </tr>

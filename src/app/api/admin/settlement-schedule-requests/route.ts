@@ -10,15 +10,24 @@ export const dynamic = "force-dynamic";
  * Admin: list settlement schedule change requests.
  * Requires ops token. Used by the ops console to review merchant requests
  * to change their settlement cycle (DAILY/T1/T2/WEEKLY) and approve or reject them.
+ * When x-restaurant-id header is present, results are scoped to that restaurant.
  */
 export async function GET(req: NextRequest) {
   const denied = await requireOpsToken(req);
   if (denied) return denied;
 
   try {
+    const restaurantIdHeader = req.headers.get("x-restaurant-id") ?? "";
+    const restaurantId = /^\d+$/.test(restaurantIdHeader) ? Number(restaurantIdHeader) : null;
+
+    const where = restaurantId != null
+      ? eq(settlementScheduleRequests.restaurantId, restaurantId)
+      : undefined;
+
     const rows = await db
       .select()
       .from(settlementScheduleRequests)
+      .where(where)
       .orderBy(desc(settlementScheduleRequests.createdAt))
       .limit(200);
 
@@ -53,4 +62,3 @@ export async function GET(req: NextRequest) {
     );
   }
 }
-

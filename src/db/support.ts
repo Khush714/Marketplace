@@ -1,5 +1,5 @@
 import "server-only";
-import { asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { orders, supportMessages, supportThreads } from "@/db/schema";
 import {
@@ -161,6 +161,7 @@ export async function unreadSupportCodes(codes: readonly string[]): Promise<Set<
 export async function opsListSupportThreads(
   status: SupportStatus | "all",
   limit = 50,
+  restaurantId?: number | null,
 ): Promise<OpsSupportThreadDto[]> {
   const bounded = Math.max(1, Math.min(100, Math.floor(limit)));
   const rows = await db.select({
@@ -178,7 +179,15 @@ export async function opsListSupportThreads(
     customerName: orders.customerName,
   }).from(supportThreads)
     .innerJoin(orders, eq(orders.id, supportThreads.orderId))
-    .where(status === "all" ? undefined : eq(supportThreads.status, status))
+    .where(
+      restaurantId != null
+        ? status === "all"
+          ? eq(orders.restaurantId, restaurantId)
+          : and(eq(orders.restaurantId, restaurantId), eq(supportThreads.status, status))
+        : status === "all"
+          ? undefined
+          : eq(supportThreads.status, status),
+    )
     .orderBy(desc(supportThreads.lastMessageAt))
     .limit(bounded);
   return rows.map(opsSupportThreadDto);

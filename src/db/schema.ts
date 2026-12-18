@@ -2054,6 +2054,21 @@ export const settlementScheduleEvents = pgTable("settlement_schedule_events", {
   index("settlement_schedule_events_schedule_idx").on(t.scheduleId, t.createdAt),
 ]);
 
+/** Merchant-facing notifications for ops-initiated decisions. */
+export const merchantNotifications = pgTable("merchant_notifications", {
+  id: serial("id").primaryKey(),
+  restaurantId: integer("restaurant_id").notNull().references(() => restaurants.id, { onDelete: "cascade" }),
+  kind: text("kind").notNull(),
+  title: text("title").notNull(),
+  body: text("body").notNull(),
+  data: jsonb("data").notNull().default({}),
+  read: boolean("read").notNull().default(false),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index("merchant_notifications_restaurant_idx").on(t.restaurantId, t.createdAt),
+  index("merchant_notifications_unread_idx").on(t.restaurantId, t.read, t.createdAt.desc()),
+]);
+
 /** Eligibility evaluations. */
 export const settlementEligibilityEvaluations = pgTable("settlement_eligibility_evaluations", {
   id: serial("id").primaryKey(),

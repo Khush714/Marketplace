@@ -20,7 +20,9 @@ export async function GET(req: NextRequest) {
   if (rejected) return rejected;
 
   const status = supportStatusFilter(req.nextUrl.searchParams.get("status"));
-  const threads = await opsListSupportThreads(status);
+  const restaurantIdHeader = req.headers.get("x-restaurant-id") ?? "";
+  const restaurantId = /^\d+$/.test(restaurantIdHeader) ? Number(restaurantIdHeader) : null;
+  const threads = await opsListSupportThreads(status, 50, restaurantId);
   return Response.json({ ok: true, threads });
 }
 

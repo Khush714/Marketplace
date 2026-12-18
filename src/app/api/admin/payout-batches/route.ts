@@ -8,7 +8,8 @@ import { normalizePayoutBatchStatus } from "@/lib/payout-core";
 export const dynamic = "force-dynamic";
 
 /**
- * Admin: list all payout batches across restaurants.
+ * Admin: list payout batches. When x-restaurant-id header is present,
+ * results are scoped to that restaurant.
  * Requires ops token (separated from Merchant App token).
  */
 export async function GET(req: NextRequest) {
@@ -16,9 +17,17 @@ export async function GET(req: NextRequest) {
   if (denied) return denied;
 
   try {
+    const restaurantIdHeader = req.headers.get("x-restaurant-id") ?? "";
+    const restaurantId = /^\d+$/.test(restaurantIdHeader) ? Number(restaurantIdHeader) : null;
+
+    const where = restaurantId != null
+      ? eq(merchantPayoutBatches.restaurantId, restaurantId)
+      : undefined;
+
     const rows = await db
       .select()
       .from(merchantPayoutBatches)
+      .where(where)
       .orderBy(desc(merchantPayoutBatches.createdAt))
       .limit(200);
 
