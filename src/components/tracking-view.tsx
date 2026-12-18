@@ -647,7 +647,7 @@ export function TrackingView({
           )}
 
           {/* rider card */}
-          {s.stageKey === "out_for_delivery" && (
+          {s.stageKey === "out_for_delivery" && order.riderName?.trim() && (
             <div className="animate-pop-in glass rounded-3xl p-5">
               <div className="flex items-center gap-3.5">
                 <span className="relative grid size-12 place-items-center rounded-2xl bg-gradient-to-b from-ember-400/30 to-chili-600/20 text-ember-300 ring-1 ring-ember-400/30">
@@ -658,12 +658,12 @@ export function TrackingView({
                   </span>
                 </span>
                 <div className="min-w-0 flex-1">
-                  <p className="text-sm font-bold text-cream-50">{order.riderName ?? "Your rider"}</p>
-                  <p className="text-xs text-cream-500">Your delivery partner · en route</p>
+                  <p className="text-sm font-bold text-cream-50">{order.riderName}</p>
+                  <p className="text-xs text-cream-500">Delivery partner assigned</p>
                 </div>
                 <button
                   type="button"
-                  aria-label={`Call ${order.riderName ?? "your rider"}`}
+                  aria-label={`Call ${order.riderName}`}
                   className="press glass-strong grid size-10 place-items-center rounded-full text-mint-400 transition-colors hover:bg-white/15"
                 >
                   <Phone className="size-4" />

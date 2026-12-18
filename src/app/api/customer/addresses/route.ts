@@ -7,8 +7,8 @@ import { requireAccountSession } from "@/lib/security/customer-account-session";
 
 export const dynamic = "force-dynamic";
 
-function toAddressDto(a: { id: number; label: string; text: string; isDefault: boolean }) {
-  return { id: String(a.id), label: a.label, text: a.text, isDefault: a.isDefault };
+function toAddressDto(a: { id: number; label: string; text: string; isDefault: boolean; latitude: number | null; longitude: number | null }) {
+  return { id: String(a.id), label: a.label, text: a.text, isDefault: a.isDefault, latitude: a.latitude, longitude: a.longitude };
 }
 
 export async function GET(req: NextRequest) {
@@ -29,7 +29,7 @@ export async function POST(req: NextRequest) {
 
   const parsed = await readJsonBody(req);
   if (!parsed.ok) return parsed.response;
-  const body = (parsed.body ?? {}) as { label?: unknown; text?: unknown; isDefault?: unknown };
+  const body = (parsed.body ?? {}) as { label?: unknown; text?: unknown; isDefault?: unknown; latitude?: unknown; longitude?: unknown };
 
   const existing = await listCustomerAddresses(auth.session.account.id);
   if (existing.length >= CUSTOMER_MAX_ADDRESSES) {
@@ -40,6 +40,8 @@ export async function POST(req: NextRequest) {
     label: body.label,
     text: body.text,
     isDefault: body.isDefault === true,
+    latitude: body.latitude,
+    longitude: body.longitude,
   });
   if (!created) {
     return Response.json({ ok: false, error: "Unable to save address" }, { status: 400 });

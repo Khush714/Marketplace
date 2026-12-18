@@ -4,7 +4,7 @@ import {
   listMerchantOrders,
   MERCHANT_FULFILMENTS,
   MERCHANT_ORDER_STATUSES,
-  transitionMerchantOrder,
+  applyMerchantOrderAction,
   updateMerchantOrderFulfilment,
   type MerchantFulfilment,
   type MerchantOrderStatus,
@@ -117,9 +117,10 @@ export async function PATCH(req: NextRequest) {
       return cors(Response.json({ ok: false, error: "Invalid order reference" }, { status: 400 }), origin);
     }
 
-    // Fulfilment-only update: the merchant is changing pickup ↔ delivery, not
-    // advancing the status. Status changes keep using the transition path below.
-    if (record.fulfilment !== undefined) {
+    const hasActionRequest = record.action !== undefined || record.nextStatus !== undefined || record.expectedStatus !== undefined;
+
+    // Fulfilment-only update; status actions use the shared action handler.
+    if (record.fulfilment !== undefined && !hasActionRequest) {
       if (typeof record.fulfilment !== "string" || !(MERCHANT_FULFILMENTS as readonly string[]).includes(record.fulfilment)) {
         return cors(Response.json({ ok: false, error: "Choose pickup or delivery" }, { status: 400 }), origin);
       }
@@ -139,26 +140,39 @@ export async function PATCH(req: NextRequest) {
       typeof record.newStatus === "string" ? record.newStatus :
       typeof record.targetStatus === "string" ? record.targetStatus :
       undefined;
-    const prepMinutes = record.prepMinutes === undefined ? undefined : Number(record.prepMinutes);
-    const reason = typeof record.reason === "string" ? record.reason.trim().slice(0, 250) : "";
-    if (!nextStatus || !isStatus(nextStatus)) {
+    if (nextStatus !== undefined && !isStatus(nextStatus)) {
       return cors(Response.json({ ok: false, error: "Invalid order transition request" }, { status: 400 }), origin);
     }
 
-    // Look up the current order to get expectedStatus from the database
-    const [currentOrder] = await db.select().from(orders).where(and(eq(orders.code, orderCode), eq(orders.restaurantId, auth.restaurantId))).limit(1);
-    if (!currentOrder) return cors(Response.json({ ok: false, error: "Order not found" }, { status: 404 }), origin);
-    const expectedStatusFinal = currentOrder.merchantStatus as MerchantOrderStatus;
-    const result = await transitionMerchantOrder({
+    // Legacy status-based clients get a database-derived expected status.
+    // Canonical action clients must provide their own expectedStatus for CAS.
+    let expectedStatus = record.expectedStatus;
+    if (record.action === undefined && expectedStatus === undefined) {
+      const [currentOrder] = await db.select().from(orders)
+        .where(and(eq(orders.code, orderCode), eq(orders.restaurantId, auth.restaurantId)))
+        .limit(1);
+      if (!currentOrder) return cors(Response.json({ ok: false, error: "Order not found" }, { status: 404 }), origin);
+      expectedStatus = currentOrder.merchantStatus as MerchantOrderStatus;
+    }
+
+    const result = await applyMerchantOrderAction({
       restaurantId: auth.restaurantId,
       orderCode,
-      expectedStatus: expectedStatusFinal,
+      expectedStatus,
+      action: record.action,
       nextStatus,
-      ...(prepMinutes === undefined ? {} : { prepMinutes }),
-      ...(reason ? { reason } : {}),
+      prepMinutes: record.prepMinutes,
+      reason: record.reason,
+      reference: record.reference,
+      occurredAt: record.occurredAt,
+      idempotencyKey: record.idempotencyKey,
     });
     if (!result.ok) return errorResponse(result.reason, origin);
-    return cors(Response.json({ ok: true, order: result.order }, { headers: { "Cache-Control": "no-store" } }), origin);
+    return cors(Response.json({
+      ok: true,
+      order: result.order,
+      ...(result.duplicate ? { duplicate: true } : {}),
+    }, { headers: { "Cache-Control": "no-store" } }), origin);
   } catch (err) {
     console.error("[merchant/orders] unexpected error:", err);
     return cors(Response.json({ ok: false, error: "Internal server error" }, { status: 500 }), origin);

@@ -62,7 +62,7 @@ const STATUS_COPY: Record<string, NotificationCopy> = {
   ACCEPTED: { title: "Order accepted", body: "The kitchen has accepted your order." },
   PREPARING: { title: "Preparing your food", body: "Your order is being prepared now." },
   READY: { title: "Your order is ready", body: "The kitchen has finished preparing your order." },
-  OUT_FOR_DELIVERY: { title: "Out for delivery", body: "Your order is on its way." },
+  OUT_FOR_DELIVERY: { title: "Out for delivery", body: "Your order is out for delivery." },
   DELIVERED: { title: "Delivered", body: "Your order has been delivered. Enjoy!" },
   COMPLETED: { title: "Order completed", body: "Thanks for ordering. Enjoy your food!" },
   CANCELLED: { title: "Order cancelled", body: "Your order was cancelled. Check your order for details." },
@@ -70,7 +70,7 @@ const STATUS_COPY: Record<string, NotificationCopy> = {
 };
 
 const DELIVERY_COPY: Record<string, NotificationCopy> = {
-  OUT_FOR_DELIVERY: { title: "Out for delivery", body: "Your order is on its way." },
+  OUT_FOR_DELIVERY: { title: "Out for delivery", body: "Your order is out for delivery." },
   DELIVERED: { title: "Delivery confirmed", body: "Your order has been delivered. Enjoy!" },
   COMPLETED: { title: "Delivery confirmed", body: "Your order has been completed. Enjoy!" },
 };
