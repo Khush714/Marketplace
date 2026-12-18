@@ -347,7 +347,7 @@ export function OrderTrackingMap({
   const pct = Math.round(progress * 100);
 
   return (
-    <div className="glass-strong relative overflow-hidden rounded-[28px] lg:h-auto lg:min-h-[560px]">
+    <div className="glass-strong relative overflow-hidden rounded-[28px] min-h-[560px]">
       {/* Map container */}
       <div
         id="tracking-map"
