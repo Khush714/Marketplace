@@ -125,7 +125,7 @@ export async function PATCH(req: NextRequest) {
       return cors(Response.json({ ok: true, order: result.order }, { headers: { "Cache-Control": "no-store" } }), origin);
     }
 
-    const expectedStatus = record.expectedStatus;
+    const expectedStatus = record.expectedStatus ?? record.status;
     const nextStatus = record.nextStatus;
     const prepMinutes = record.prepMinutes === undefined ? undefined : Number(record.prepMinutes);
     const reason = typeof record.reason === "string" ? record.reason.trim().slice(0, 250) : "";
