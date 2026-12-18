@@ -565,29 +565,24 @@ export function TrackingView({
               {steps.map((step) => {
                 const done = step.delivered || terminal?.stageKey === step.stageKey;
                 const current = step.stageIndex === currentIndex;
-                const isCurrent = current && inFlight;
                 const Icon = STAGE_ICONS[step.stageKey] ?? ReceiptText;
-                const stepIndex = steps.indexOf(step);
-                const isLast = stepIndex === steps.length - 1;
                 return (
-                  <li key={step.stageKey} className="relative flex gap-4 last:pb-0">
-                    {/* Connector line between steps */}
-                    {!isLast && (
+                  <li key={step.stageKey} className="relative flex gap-4 pb-6 last:pb-0">
+                    {steps.indexOf(step) < steps.length - 1 && (
                       <span
                         aria-hidden
                         className={cn(
-                          "absolute left-[17px] top-[42px] h-[calc(100%-64px)] w-0.5",
+                          "absolute left-[17px] top-9 h-[calc(100%-28px)] w-0.5 origin-top rounded-full transition-all duration-700",
                           done
-                            ? "bg-gradient-to-b from-mint-400 to-mint-500/60"
-                            : "bg-white/6",
+                            ? "scale-y-100 bg-gradient-to-b from-mint-400 to-mint-500/60"
+                            : "scale-y-0 bg-white/10",
                         )}
                       />
                     )}
-                    {/* Step marker */}
                     <span
                       key={current ? s.stageKey : "static"}
                       className={cn(
-                        "relative z-10 grid size-10 shrink-0 place-items-center rounded-full transition-all duration-700",
+                        "relative z-10 grid size-9 shrink-0 place-items-center rounded-full transition-all duration-500",
                         done
                           ? terminal?.stageKey === step.stageKey
                             ? "bg-gradient-to-b from-chili-400 to-red-700 text-white"
@@ -600,13 +595,13 @@ export function TrackingView({
                       {current && inFlight && (
                         <span className="animate-ripple absolute inset-0 rounded-full border border-ember-400/60" />
                       )}
-                      <Icon className="size-4" strokeWidth={done || current ? 2.5 : 2} />
+                      <Icon className="size-4" strokeWidth={done || current ? 2.4 : 2} />
                     </span>
-                    <div className="min-w-0">
+                    <div className="min-w-0 pt-0.5">
                       <p
                         className={cn(
                           "text-sm font-bold transition-colors duration-500",
-                          current ? "text-cream-50" : done ? "text-cream-200" : "text-cream-500",
+                          current ? "text-cream-50" : done ? "text-cream-200" : "text-cream-600",
                         )}
                       >
                         {step.stageLabel}
@@ -614,7 +609,7 @@ export function TrackingView({
                       <p
                         className={cn(
                           "text-xs transition-colors duration-500",
-                          current ? "text-cream-400" : done ? "text-cream-300" : "text-cream-500",
+                          current ? "text-cream-400" : "text-cream-600",
                         )}
                       >
                         {current ? step.stageSub : done ? "Done" : "Upcoming"}
