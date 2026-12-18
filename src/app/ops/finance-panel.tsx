@@ -146,7 +146,7 @@ export function FinancePanel({ canAct, call, restaurantId }: { canAct: boolean; 
   };
 
   return (
-    <section className="glass mt-5 rounded-3xl p-5 md:p-6">
+    <section className="ops-finance-panel glass mt-5 rounded-3xl p-5 md:p-7">
       <div className="flex items-start justify-between gap-3">
         <div>
           <h2 className="flex items-center gap-2 font-display text-base font-bold text-cream-50">
@@ -178,8 +178,8 @@ export function FinancePanel({ canAct, call, restaurantId }: { canAct: boolean; 
       )}
 
       {/* Settlement batches */}
-      <section className="mt-6">
-        <h3 className="flex items-center gap-2 font-display text-lg font-bold text-cream-50 mb-3">
+      <section className="ops-finance-section mt-7">
+        <h3 className="ops-finance-heading mb-3 flex items-center gap-2 font-display text-lg font-bold text-cream-50">
           <ShieldAlert className="size-3.5" /> Payout batches
         </h3>
         {!loaded ? (
@@ -189,8 +189,8 @@ export function FinancePanel({ canAct, call, restaurantId }: { canAct: boolean; 
             No payout batches found.
           </p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+          <div className="ops-finance-table-scroll">
+            <table className="ops-finance-table payout-batches-table">
               <thead>
                 <tr className="border-b border-white/10 mb-3">
                   <th className="text-left font-bold text-cream-500">Reference</th>
@@ -241,8 +241,8 @@ export function FinancePanel({ canAct, call, restaurantId }: { canAct: boolean; 
       </section>
 
       {/* Schedule change requests */}
-      <section className="mt-6">
-        <h3 className="flex items-center gap-2 font-display text-lg font-bold text-cream-50">
+      <section className="ops-finance-section mt-7">
+        <h3 className="ops-finance-heading flex items-center gap-2 font-display text-lg font-bold text-cream-50">
           <Check className="size-3.5 text-chili-400" /> Schedule change requests
         </h3>
         {!loaded ? (
@@ -252,8 +252,8 @@ export function FinancePanel({ canAct, call, restaurantId }: { canAct: boolean; 
             No pending schedule change requests.
           </p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+          <div className="ops-finance-table-scroll">
+            <table className="ops-finance-table schedule-requests-table">
               <thead>
                 <tr className="border-b border-white/10 mb-3">
                   <th className="text-left font-bold text-cream-500">Restaurant</th>

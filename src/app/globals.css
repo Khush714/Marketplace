@@ -1401,3 +1401,155 @@
     animation: none !important;
   }
 }
+
+/* Marketplace Ops — finance and payouts */
+.ops-finance-panel {
+  border: 1px solid rgb(255 255 255 / 0.09);
+  background:
+    radial-gradient(ellipse at 92% 0%, rgb(255 158 67 / 0.055), transparent 34%),
+    linear-gradient(145deg, rgb(255 255 255 / 0.035), transparent 48%),
+    var(--color-coal);
+  box-shadow: var(--shadow-lift), inset 0 1px 0 rgb(255 255 255 / 0.035);
+}
+
+.ops-finance-panel > div:first-child {
+  padding-bottom: 18px;
+  border-bottom: 1px solid rgb(255 255 255 / 0.08);
+}
+
+.ops-finance-panel > div:first-child h2 {
+  font-size: 18px;
+  letter-spacing: -0.025em;
+}
+
+.ops-finance-panel > div:first-child p {
+  color: var(--color-cream-500);
+}
+
+.ops-finance-section + .ops-finance-section {
+  padding-top: 24px;
+  border-top: 1px solid rgb(255 255 255 / 0.075);
+}
+
+.ops-finance-heading {
+  min-height: 30px;
+  letter-spacing: -0.02em;
+}
+
+.ops-finance-table-scroll {
+  width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  border: 1px solid rgb(255 255 255 / 0.085);
+  border-radius: 16px;
+  background: rgb(255 255 255 / 0.018);
+  scrollbar-width: thin;
+  scrollbar-color: rgb(255 255 255 / 0.18) transparent;
+}
+
+.ops-finance-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  text-align: left;
+}
+
+.ops-finance-table th {
+  padding: 13px 14px;
+  background: rgb(255 255 255 / 0.035);
+  border-bottom: 1px solid rgb(255 255 255 / 0.09);
+  color: var(--color-cream-500);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  line-height: 1.4;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.ops-finance-table td {
+  padding: 15px 14px;
+  border-bottom: 1px solid rgb(255 255 255 / 0.055);
+  vertical-align: middle;
+  line-height: 1.5;
+}
+
+.ops-finance-table tbody tr {
+  transition: background 160ms ease;
+}
+
+.ops-finance-table tbody tr:hover {
+  background: rgb(255 255 255 / 0.028);
+}
+
+.ops-finance-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.payout-batches-table {
+  min-width: 850px;
+}
+
+.schedule-requests-table {
+  min-width: 790px;
+}
+
+.payout-batches-table th:nth-child(5),
+.payout-batches-table td:nth-child(5),
+.payout-batches-table th:nth-child(6),
+.payout-batches-table td:nth-child(6) {
+  text-align: right;
+}
+
+.payout-batches-table td:nth-child(5) {
+  color: var(--color-cream-50);
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+
+.payout-batches-table td:first-child,
+.schedule-requests-table td:first-child {
+  white-space: nowrap;
+}
+
+.ops-finance-table td .rounded-full {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 25px;
+  padding: 4px 10px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.045em;
+  white-space: nowrap;
+}
+
+.ops-finance-table button {
+  min-height: 32px;
+  white-space: nowrap;
+}
+
+.ops-finance-table button:focus-visible,
+.ops-finance-panel button:focus-visible {
+  outline: 2px solid var(--color-ember-400);
+  outline-offset: 3px;
+}
+
+@media (max-width: 700px) {
+  .ops-finance-panel {
+    padding: 17px;
+    border-radius: 22px;
+  }
+
+  .ops-finance-panel > div:first-child {
+    align-items: center;
+  }
+
+  .ops-finance-table th {
+    padding: 12px;
+  }
+
+  .ops-finance-table td {
+    padding: 13px 12px;
+  }
+}
