@@ -275,7 +275,7 @@ export function FinancePanel({ canAct, call, restaurantId }: { canAct: boolean; 
                     <td className="text-xs text-cream-400">{fmtDate(r.createdAt)}</td>
                     <td className="text-xs font-medium">
                       {r.decision ? (
-                        <span className={cn("rounded-full px-2 py-0.5", r.decision === "APPROVED" ? "bg-mint-500/10 text-mint-300" : "bg-chili-500/10 text-chili-400")}>
+                        <span className={cn("rounded-full px-2 py-0.5", r.decision === "APPROVED" ? "bg-mint-500/10 text-mint-300" : r.decision === "REJECTED" ? "bg-chili-500/10 text-chili-400" : "bg-cream-500/10 text-cream-400")}>
                           {r.decision}
                         </span>
                       ) : (
@@ -283,7 +283,7 @@ export function FinancePanel({ canAct, call, restaurantId }: { canAct: boolean; 
                       )}
                     </td>
                     <td className="text-xs">
-                      {r.decision === null && canAct ? (
+                      {(r.decision === null || r.decision === "PENDING") && canAct ? (
                         <div className="flex gap-2">
                           <button
                             type="button"
