@@ -18,10 +18,10 @@ import { RollingNumber, useReducedMotion } from "@/components/motion-primitives"
 
 const STALE_SECONDS = 180;
 
-// Free tile layer for open street map (no API key required)
-const OSM_TILE_URL = "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
+// CartoDB Voyager tiles with API key
+const OSM_TILE_URL = "https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png?key=cb1_5san_1_203dbc5b98e144993486a300";
 const OSM_ATTRIBUTION =
-  '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+  '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors, &copy; <a href="https://carto.com/attributions">CARTO</a>';
 
 if (typeof window !== "undefined") {
   L.Icon.Default.mergeOptions({
