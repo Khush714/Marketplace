@@ -355,15 +355,25 @@ export default function ProfilePage() {
   };
 
   return (
-    <div className="mx-auto max-w-5xl px-4 pb-16 pt-7 md:px-6 [color-scheme:light]">
-      <div className="rounded-[32px] bg-[#f6f7f9] p-3 shadow-[0_24px_80px_rgba(0,0,0,0.28)] ring-1 ring-white/5 sm:p-5">
-        <header className="mb-4 flex flex-wrap items-end justify-between gap-3 px-1">
+    <div className="mx-auto max-w-6xl px-4 pb-16 pt-7 md:px-6 [color-scheme:light]">
+      <div className="relative overflow-hidden rounded-[36px] bg-[#f7f7f8] p-3 shadow-[0_30px_100px_rgba(0,0,0,0.32)] ring-1 ring-white/10 sm:p-6">
+        <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-56 bg-[radial-gradient(ellipse_70%_80%_at_15%_0%,rgba(239,79,95,0.12),transparent_65%),radial-gradient(ellipse_50%_60%_at_85%_10%,rgba(255,179,71,0.14),transparent_60%)]" />
+
+        <header className="relative mb-5 flex flex-wrap items-end justify-between gap-4 px-1">
           <div>
-            <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-[#ef4f5f]">Account</p>
-            <h1 className="mt-1.5 font-display text-3xl font-bold tracking-tight text-zinc-900 md:text-4xl">Profile</h1>
-            <p className="mt-1 text-sm text-zinc-500">Your orders, saved places and preferences in one place.</p>
+            <p className="inline-flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.24em] text-[#ef4f5f]">
+              <span className="inline-block size-1.5 rounded-full bg-[#ef4f5f]" />
+              Your account
+            </p>
+            <h1 className="mt-2 font-display text-3xl font-bold tracking-tight text-zinc-950 md:text-[2.5rem]">Profile</h1>
+            <p className="mt-2 max-w-xl text-sm leading-relaxed text-zinc-500">
+              Everything you love about Crave, neatly in one place. Manage your details, favourites and orders with ease.
+            </p>
           </div>
-          <p className="hidden text-xs text-zinc-500 sm:block">Manage your crave. account with confidence.</p>
+          <div className="hidden items-center gap-2 rounded-full bg-white/80 px-4 py-2 text-xs font-medium text-zinc-600 shadow-sm ring-1 ring-zinc-200/70 backdrop-blur sm:inline-flex">
+            <span className="size-1.5 rounded-full bg-emerald-500" />
+            Personal, secure &amp; synced
+          </div>
         </header>
 
         <ProfileIdentityCard
@@ -392,16 +402,22 @@ export default function ProfilePage() {
           onDismissWelcome={() => setJustSignedIn(false)}
         />
 
-        <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-          <StatCard
-            Icon={ReceiptText}
-            label="Orders"
-            value={signedIn ? (accountOrderCount === null ? "-" : `${accountOrderCount}`) : `${profile.orderCodes.length}`}
-            href="/orders"
-          />
-          <StatCard Icon={Heart} label="Favorites" value={`${favoritesCount}`} href="#favorites" />
-          <StatCard Icon={MapPin} label="Addresses" value={`${addressesCount}`} href="#addresses" />
-          <StatCard Icon={Wallet} label="Spent" value={spent === null ? "—" : formatINR(spent)} />
+        <div className="relative mt-5">
+          <div className="mb-2.5 flex items-center justify-between px-1">
+            <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-zinc-400">At a glance</p>
+          </div>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <StatCard
+              Icon={ReceiptText}
+              label="Orders"
+              value={signedIn ? (accountOrderCount === null ? "-" : `${accountOrderCount}`) : `${profile.orderCodes.length}`}
+              href="/orders"
+              tone="rose"
+            />
+            <StatCard Icon={Heart} label="Favorites" value={`${favoritesCount}`} href="#favorites" tone="amber" />
+            <StatCard Icon={MapPin} label="Addresses" value={`${addressesCount}`} href="#addresses" tone="emerald" />
+            <StatCard Icon={Wallet} label="Spent" value={spent === null ? "—" : formatINR(spent)} tone="slate" />
+          </div>
         </div>
 
         <ProfileQuickActions />
@@ -409,11 +425,14 @@ export default function ProfilePage() {
         {(profile.recentSearches.length > 0 ||
           profile.recentDishes.length > 0 ||
           profile.recentRestaurants.length > 0) && (
-          <section className="mt-6 rounded-[24px] bg-white p-5 ring-1 ring-zinc-200/80" aria-label="Recent activity">
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-              <h2 className="flex items-center gap-2 font-display text-lg font-bold text-zinc-900">
-                <Clock3 className="size-4.5 text-[#ef4f5f]" /> Recent
-              </h2>
+          <section className="relative mt-7 rounded-[28px] bg-white p-5 shadow-[0_1px_2px_rgba(24,24,27,0.04)] ring-1 ring-zinc-200/70 sm:p-6" aria-label="Recent activity">
+            <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#ef4f5f]">Pick up where you left off</p>
+                <h2 className="mt-1 flex items-center gap-2 font-display text-xl font-bold tracking-tight text-zinc-950">
+                  <Clock3 className="size-4.5 text-[#ef4f5f]" /> Recent activity
+                </h2>
+              </div>
               <button
                 type="button"
                 onClick={profile.clearRecents}
@@ -555,21 +574,31 @@ function StatCard({
   label,
   value,
   href,
+  tone = "rose",
 }: {
   Icon: typeof ReceiptText;
   label: string;
   value: ReactNode;
   href?: string;
+  tone?: "rose" | "amber" | "emerald" | "slate";
 }) {
+  const tones = {
+    rose: "bg-[#fff1f2] text-[#ef4f5f] ring-[#ef4f5f]/10",
+    amber: "bg-amber-50 text-amber-600 ring-amber-200/60",
+    emerald: "bg-emerald-50 text-emerald-600 ring-emerald-200/60",
+    slate: "bg-zinc-100 text-zinc-700 ring-zinc-200/70",
+  } as const;
   const className = cn(
-    "rounded-2xl bg-white px-4 py-3.5 text-left ring-1 ring-zinc-200/80 transition-all",
-    href && "press hover:shadow-md hover:ring-[#ef4f5f]/35",
+    "group rounded-2xl bg-white px-4 py-4 text-left shadow-[0_1px_2px_rgba(24,24,27,0.04)] ring-1 ring-zinc-200/70 transition-all duration-200",
+    href && "press hover:-translate-y-0.5 hover:shadow-[0_10px_30px_rgba(24,24,27,0.08)] hover:ring-[#ef4f5f]/20",
   );
   const body = (
     <>
-      <Icon className="size-4 text-[#ef4f5f]" />
-      <p className="mt-2 font-display text-xl font-bold leading-none text-zinc-900 tabular-nums">{value}</p>
-      <p className="mt-1 text-[11px] font-semibold text-zinc-500">{label}</p>
+      <span className={cn("grid size-9 place-items-center rounded-xl ring-1", tones[tone])}>
+        <Icon className="size-4" />
+      </span>
+      <p className="mt-3 font-display text-2xl font-bold leading-none tracking-tight text-zinc-950 tabular-nums">{value}</p>
+      <p className="mt-1.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-500">{label}</p>
     </>
   );
   return href ? (
