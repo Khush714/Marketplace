@@ -14,39 +14,34 @@ export function ProfileQuickActions() {
     { href: "/contact", label: "Support", hint: "Get help", Icon: LifeBuoy, iconClass: "bg-sky-50 text-sky-600" },
   ];
 
+  const cardClass =
+    "press group flex min-h-[104px] flex-col items-start gap-2.5 rounded-2xl bg-white p-3 shadow-[0_1px_2px_rgba(24,24,27,0.04)] ring-1 ring-zinc-200/70 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_10px_30px_rgba(24,24,27,0.07)] hover:ring-zinc-300/80 sm:min-h-0 sm:flex-row sm:items-center sm:gap-3 sm:p-3.5";
+
   return (
-    <section aria-label="Quick actions" className="relative mt-6">
-      <div className="mb-2.5 flex items-center justify-between px-1">
-        <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-zinc-400">Quick actions</p>
+    <section aria-label="Quick actions" className="relative mt-5 sm:mt-6">
+      <div className="mb-2 flex items-center justify-between px-2 sm:mb-2.5 sm:px-1">
+        <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-zinc-400 sm:text-[11px] sm:tracking-[0.16em]">Quick actions</p>
       </div>
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5 sm:gap-3">
         {linkActions.map(({ href, label, hint, Icon, iconClass }) => (
-          <Link
-            key={label}
-            href={href}
-            className="press group flex items-center gap-3 rounded-2xl bg-white p-3.5 shadow-[0_1px_2px_rgba(24,24,27,0.04)] ring-1 ring-zinc-200/70 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_10px_30px_rgba(24,24,27,0.07)] hover:ring-zinc-300/80"
-          >
-            <span className={`grid size-10 shrink-0 place-items-center rounded-xl ${iconClass}`}>
+          <Link key={label} href={href} className={cardClass}>
+            <span className={`grid size-9 shrink-0 place-items-center rounded-xl sm:size-10 ${iconClass}`}>
               <Icon className="size-[18px]" />
             </span>
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-bold text-zinc-900">{label}</span>
-              <span className="block truncate text-[11px] text-zinc-500">{hint}</span>
+            <span className="min-w-0 w-full flex-1">
+              <span className="block truncate text-[13px] font-bold text-zinc-900 sm:text-sm">{label}</span>
+              <span className="mt-0.5 block truncate text-[11px] text-zinc-500">{hint}</span>
             </span>
             <ChevronRight className="hidden size-4 shrink-0 text-zinc-300 transition-transform group-hover:translate-x-0.5 group-hover:text-zinc-400 sm:block" />
           </Link>
         ))}
-        <button
-          type="button"
-          onClick={() => openReferral()}
-          className="press group flex items-center gap-3 rounded-2xl bg-white p-3.5 text-left shadow-[0_1px_2px_rgba(24,24,27,0.04)] ring-1 ring-zinc-200/70 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_10px_30px_rgba(24,24,27,0.07)] hover:ring-zinc-300/80"
-        >
-          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-[#fff7ed] text-[#ea7c1b]">
+        <button type="button" onClick={() => openReferral()} className={`${cardClass} text-left`}>
+          <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-[#fff7ed] text-[#ea7c1b] sm:size-10">
             <Gift className="size-[18px]" />
           </span>
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-sm font-bold text-zinc-900">Rewards</span>
-            <span className="block truncate text-[11px] text-zinc-500">Invite & earn</span>
+          <span className="min-w-0 w-full flex-1">
+            <span className="block truncate text-[13px] font-bold text-zinc-900 sm:text-sm">Rewards</span>
+            <span className="mt-0.5 block truncate text-[11px] text-zinc-500">Invite & earn</span>
           </span>
           <ChevronRight className="hidden size-4 shrink-0 text-zinc-300 transition-transform group-hover:translate-x-0.5 group-hover:text-zinc-400 sm:block" />
         </button>

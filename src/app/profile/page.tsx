@@ -355,19 +355,20 @@ export default function ProfilePage() {
   };
 
   return (
-    <div className="mx-auto max-w-6xl px-4 pb-16 pt-7 md:px-6 [color-scheme:light]">
-      <div className="relative overflow-hidden rounded-[36px] bg-[#f7f7f8] p-3 shadow-[0_30px_100px_rgba(0,0,0,0.32)] ring-1 ring-white/10 sm:p-6">
-        <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-56 bg-[radial-gradient(ellipse_70%_80%_at_15%_0%,rgba(239,79,95,0.12),transparent_65%),radial-gradient(ellipse_50%_60%_at_85%_10%,rgba(255,179,71,0.14),transparent_60%)]" />
+    <div className="mx-auto max-w-6xl px-3 pb-12 pt-5 sm:px-6 sm:pb-16 sm:pt-7 [color-scheme:light]">
+      <div className="relative overflow-hidden rounded-[28px] bg-[#f7f7f8] p-2 shadow-[0_18px_60px_rgba(0,0,0,0.3)] ring-1 ring-white/10 sm:rounded-[36px] sm:p-6">
+        <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-44 bg-[radial-gradient(ellipse_70%_80%_at_15%_0%,rgba(239,79,95,0.1),transparent_65%),radial-gradient(ellipse_50%_60%_at_85%_10%,rgba(255,179,71,0.12),transparent_60%)] sm:h-56" />
 
-        <header className="relative mb-5 flex flex-wrap items-end justify-between gap-4 px-1">
+        <header className="relative mb-4 px-2 sm:mb-5 sm:flex sm:flex-wrap sm:items-end sm:justify-between sm:gap-4 sm:px-1">
           <div>
-            <p className="inline-flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.24em] text-[#ef4f5f]">
+            <p className="inline-flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.2em] text-[#ef4f5f] sm:text-[11px] sm:tracking-[0.24em]">
               <span className="inline-block size-1.5 rounded-full bg-[#ef4f5f]" />
               Your account
             </p>
-            <h1 className="mt-2 font-display text-3xl font-bold tracking-tight text-zinc-950 md:text-[2.5rem]">Profile</h1>
-            <p className="mt-2 max-w-xl text-sm leading-relaxed text-zinc-500">
-              Everything you love about Crave, neatly in one place. Manage your details, favourites and orders with ease.
+            <h1 className="mt-1.5 font-display text-[1.75rem] font-bold tracking-tight text-zinc-950 sm:mt-2 sm:text-3xl md:text-[2.5rem]">Profile</h1>
+            <p className="mt-1.5 max-w-xl text-[13px] leading-relaxed text-zinc-500 sm:mt-2 sm:text-sm">
+              <span className="sm:hidden">Your orders, saved places and rewards — all in one spot.</span>
+              <span className="hidden sm:inline">Everything you love about Crave, neatly in one place. Manage your details, favourites and orders with ease.</span>
             </p>
           </div>
           <div className="hidden items-center gap-2 rounded-full bg-white/80 px-4 py-2 text-xs font-medium text-zinc-600 shadow-sm ring-1 ring-zinc-200/70 backdrop-blur sm:inline-flex">
@@ -402,11 +403,11 @@ export default function ProfilePage() {
           onDismissWelcome={() => setJustSignedIn(false)}
         />
 
-        <div className="relative mt-5">
-          <div className="mb-2.5 flex items-center justify-between px-1">
-            <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-zinc-400">At a glance</p>
+        <div className="relative mt-4 sm:mt-5">
+          <div className="mb-2 flex items-center justify-between px-2 sm:mb-2.5 sm:px-1">
+            <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-zinc-400 sm:text-[11px]">At a glance</p>
           </div>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3">
             <StatCard
               Icon={ReceiptText}
               label="Orders"
@@ -425,11 +426,11 @@ export default function ProfilePage() {
         {(profile.recentSearches.length > 0 ||
           profile.recentDishes.length > 0 ||
           profile.recentRestaurants.length > 0) && (
-          <section className="relative mt-7 rounded-[28px] bg-white p-5 shadow-[0_1px_2px_rgba(24,24,27,0.04)] ring-1 ring-zinc-200/70 sm:p-6" aria-label="Recent activity">
-            <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
+          <section className="relative mt-6 rounded-[24px] bg-white p-4 shadow-[0_1px_2px_rgba(24,24,27,0.04)] ring-1 ring-zinc-200/70 sm:mt-7 sm:rounded-[28px] sm:p-6" aria-label="Recent activity">
+            <div className="mb-4 flex flex-wrap items-start justify-between gap-3 sm:mb-5">
               <div>
-                <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#ef4f5f]">Pick up where you left off</p>
-                <h2 className="mt-1 flex items-center gap-2 font-display text-xl font-bold tracking-tight text-zinc-950">
+                <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#ef4f5f] sm:tracking-[0.18em]">Pick up where you left off</p>
+                <h2 className="mt-1 flex items-center gap-2 font-display text-lg font-bold tracking-tight text-zinc-950 sm:text-xl">
                   <Clock3 className="size-4.5 text-[#ef4f5f]" /> Recent activity
                 </h2>
               </div>
@@ -437,16 +438,16 @@ export default function ProfilePage() {
                 type="button"
                 onClick={profile.clearRecents}
                 aria-label="Clear all recents"
-                className="press rounded-full bg-zinc-100 px-3.5 py-1.5 text-xs font-semibold text-zinc-600 transition-colors hover:bg-[#fff1f2] hover:text-[#ef4f5f]"
+                className="press grid min-h-[38px] place-items-center rounded-full bg-zinc-100 px-3.5 py-2 text-xs font-semibold text-zinc-600 transition-colors hover:bg-[#fff1f2] hover:text-[#ef4f5f] sm:min-h-0 sm:py-1.5"
               >
                 Clear all
               </button>
             </div>
 
-            <div className="space-y-5">
+            <div className="space-y-4 sm:space-y-5">
               {profile.recentSearches.length > 0 && (
                 <div>
-                  <h3 className="mb-2 text-[11px] font-bold uppercase tracking-[0.14em] text-zinc-500">
+                  <h3 className="mb-2 text-[10px] font-bold uppercase tracking-[0.14em] text-zinc-500 sm:text-[11px]">
                     Searches
                   </h3>
                   <div className="flex flex-wrap gap-2">
@@ -454,7 +455,7 @@ export default function ProfilePage() {
                       <Link
                         key={s}
                         href={withLoc(`/restaurants?q=${encodeURIComponent(s)}`, locality.key)}
-                        className="press rounded-full bg-zinc-100 px-3 py-1.5 text-sm text-zinc-700 transition-colors hover:bg-[#fff1f2] hover:text-[#ef4f5f]"
+                        className="press inline-flex min-h-[38px] items-center rounded-full bg-zinc-100 px-3 py-2 text-[13px] text-zinc-700 transition-colors hover:bg-[#fff1f2] hover:text-[#ef4f5f] sm:py-1.5 sm:text-sm"
                       >
                         {s}
                       </Link>
@@ -465,24 +466,24 @@ export default function ProfilePage() {
 
               {profile.recentDishes.length > 0 && (
                 <div>
-                  <h3 className="mb-2 text-[11px] font-bold uppercase tracking-[0.14em] text-zinc-500">
+                  <h3 className="mb-2 text-[10px] font-bold uppercase tracking-[0.14em] text-zinc-500 sm:text-[11px]">
                     Dishes
                   </h3>
-                  <div className="grid gap-2 sm:grid-cols-2">
+                  <div className="grid gap-2.5 sm:grid-cols-2 sm:gap-3">
                     {profile.recentDishes.map((d) => (
                       <Link
                         key={`${d.id}:${d.restaurantSlug}`}
                         href={`/restaurants/${d.restaurantSlug}?dish=${d.id}`}
                         onClick={() => profile.rememberDish(d)}
-                        className="press group flex min-w-0 items-center gap-3 rounded-2xl bg-zinc-50 p-2.5 ring-1 ring-zinc-200/70 transition-colors hover:bg-[#fff8f8]"
+                        className="press group flex min-w-0 items-center gap-2.5 rounded-2xl bg-zinc-50 p-2.5 ring-1 ring-zinc-200/70 transition-colors hover:bg-[#fff8f8] sm:gap-3.5"
                       >
-                        <span className="relative size-14 shrink-0 overflow-hidden rounded-xl bg-zinc-100">
-                          <Image src={d.imageUrl} alt="" fill sizes="56px" className="object-cover" />
+                        <span className="relative size-12 shrink-0 overflow-hidden rounded-xl bg-zinc-100 sm:size-14">
+                          <Image src={d.imageUrl} alt="" fill sizes="(max-width: 639px) 48px, 56px" className="object-cover" />
                         </span>
                         <span className="min-w-0 flex-1">
                           <span className="flex items-center gap-1.5">
                             {d.isVeg && <Leaf className="size-3 shrink-0 text-emerald-600" />}
-                            <span className="truncate text-sm font-semibold text-zinc-900">{d.name}</span>
+                            <span className="truncate text-[13px] font-semibold text-zinc-900 sm:text-sm">{d.name}</span>
                           </span>
                           <span className="mt-0.5 block truncate text-xs text-zinc-500">
                             {d.restaurantName} · {formatINR(d.priceCents)}
@@ -497,21 +498,21 @@ export default function ProfilePage() {
 
               {profile.recentRestaurants.length > 0 && (
                 <div>
-                  <h3 className="mb-2 text-[11px] font-bold uppercase tracking-[0.14em] text-zinc-500">
+                  <h3 className="mb-2 text-[10px] font-bold uppercase tracking-[0.14em] text-zinc-500 sm:text-[11px]">
                     Restaurants
                   </h3>
-                  <div className="grid gap-2 sm:grid-cols-2">
+                  <div className="grid gap-2.5 sm:grid-cols-2 sm:gap-3">
                     {profile.recentRestaurants.map((r) => (
                       <Link
                         key={r.slug}
                         href={`/restaurants/${r.slug}`}
-                        className="press group flex min-w-0 items-center gap-3 rounded-2xl bg-zinc-50 p-2.5 ring-1 ring-zinc-200/70 transition-colors hover:bg-[#fff8f8]"
+                        className="press group flex min-w-0 items-center gap-2.5 rounded-2xl bg-zinc-50 p-2.5 ring-1 ring-zinc-200/70 transition-colors hover:bg-[#fff8f8] sm:gap-3.5"
                       >
-                        <span className="relative size-14 shrink-0 overflow-hidden rounded-xl bg-zinc-100">
-                          <Image src={r.imageUrl} alt="" fill sizes="56px" className="object-cover" />
+                        <span className="relative size-12 shrink-0 overflow-hidden rounded-xl bg-zinc-100 sm:size-14">
+                          <Image src={r.imageUrl} alt="" fill sizes="(max-width: 639px) 48px, 56px" className="object-cover" />
                         </span>
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate text-sm font-semibold text-zinc-900">{r.name}</span>
+                          <span className="block truncate text-[13px] font-semibold text-zinc-900 sm:text-sm">{r.name}</span>
                           <span className="mt-0.5 block truncate text-xs text-zinc-500">
                             {r.cuisines.slice(0, 2).join(" · ") || "Restaurant"} · {r.deliveryMinutes} min
                           </span>
@@ -589,16 +590,16 @@ function StatCard({
     slate: "bg-zinc-100 text-zinc-700 ring-zinc-200/70",
   } as const;
   const className = cn(
-    "group rounded-2xl bg-white px-4 py-4 text-left shadow-[0_1px_2px_rgba(24,24,27,0.04)] ring-1 ring-zinc-200/70 transition-all duration-200",
+    "group min-h-[102px] rounded-2xl bg-white px-3 py-3 text-left shadow-[0_1px_2px_rgba(24,24,27,0.04)] ring-1 ring-zinc-200/70 transition-all duration-200 sm:min-h-0 sm:px-4 sm:py-4",
     href && "press hover:-translate-y-0.5 hover:shadow-[0_10px_30px_rgba(24,24,27,0.08)] hover:ring-[#ef4f5f]/20",
   );
   const body = (
     <>
-      <span className={cn("grid size-9 place-items-center rounded-xl ring-1", tones[tone])}>
+      <span className={cn("grid size-8 place-items-center rounded-xl ring-1 sm:size-9", tones[tone])}>
         <Icon className="size-4" />
       </span>
-      <p className="mt-3 font-display text-2xl font-bold leading-none tracking-tight text-zinc-950 tabular-nums">{value}</p>
-      <p className="mt-1.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-500">{label}</p>
+      <p className="mt-2.5 font-display text-xl font-bold leading-none tracking-tight text-zinc-950 tabular-nums sm:mt-3 sm:text-2xl">{value}</p>
+      <p className="mt-1.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-zinc-500 sm:text-[11px]">{label}</p>
     </>
   );
   return href ? (
