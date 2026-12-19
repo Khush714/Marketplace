@@ -41,47 +41,47 @@ export function ProfileAddresses({
   onHideForm,
 }: ProfileAddressesProps) {
   return (
-    <section id="addresses" className="mt-7 scroll-mt-24">
-      <div className="mb-3 flex flex-wrap items-end justify-between gap-2 px-1">
+    <section id="addresses" className="mt-8 scroll-mt-24">
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-3 px-1">
         <div>
           <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#ef4f5f]">Delivery</p>
-          <h2 className="mt-1 flex items-center gap-2 font-display text-xl font-bold tracking-tight text-zinc-900">
-            <MapPin className="size-4.5 text-[#ef4f5f]" /> Addresses
-            {signedIn && loaded && (
-              <span className="text-xs font-medium text-zinc-500">(saved to account)</span>
-            )}
+          <h2 className="mt-1 flex items-center gap-2 font-display text-xl font-bold tracking-tight text-zinc-950">
+            <MapPin className="size-[18px] text-[#ef4f5f]" /> Addresses
           </h2>
+          <p className="mt-1 text-sm text-zinc-500">
+            {signedIn ? "Saved to your account for a faster checkout." : "Make ordering home feel effortless."}
+          </p>
         </div>
         {!showForm && (
           <button
             type="button"
             onClick={onShowForm}
-            className="press inline-flex items-center gap-1.5 rounded-xl bg-[#ef4f5f] px-3.5 py-2 text-xs font-bold text-white transition-colors hover:bg-[#d94150]"
+            className="press inline-flex items-center gap-1.5 rounded-xl bg-[#ef4f5f] px-4 py-2.5 text-xs font-bold text-white shadow-[0_8px_20px_rgba(239,79,95,0.2)] transition-all hover:bg-[#d94150]"
           >
             <Plus className="size-3.5" /> Add address
           </button>
         )}
       </div>
 
-      <div className="space-y-2.5">
+      <div className="space-y-3">
         {addresses.map((a) => (
           <div
             key={a.id}
-            className="flex items-start gap-3.5 rounded-2xl bg-white p-4 ring-1 ring-zinc-200/80"
+            className="group flex items-start gap-4 rounded-[22px] bg-white p-4 shadow-[0_1px_2px_rgba(24,24,27,0.04)] ring-1 ring-zinc-200/70 transition-all duration-200 hover:shadow-[0_10px_28px_rgba(24,24,27,0.06)]"
           >
-            <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-zinc-100 text-zinc-600">
-              <House className="size-4.5" />
+            <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-zinc-100 text-zinc-600 ring-1 ring-zinc-200/60">
+              <House className="size-[18px]" />
             </span>
-            <div className="min-w-0 flex-1">
-              <p className="flex flex-wrap items-center gap-2 text-sm font-bold text-zinc-900">
+            <div className="min-w-0 flex-1 py-0.5">
+              <p className="flex flex-wrap items-center gap-2 text-sm font-bold text-zinc-950">
                 {a.label}
                 {a.isDefault && (
-                  <span className="rounded-full bg-[#fff1f2] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#ef4f5f]">
+                  <span className="rounded-full bg-[#fff1f2] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#ef4f5f] ring-1 ring-[#ef4f5f]/10">
                     Default
                   </span>
                 )}
               </p>
-              <p className="mt-1 text-[13px] leading-relaxed text-zinc-500">{a.text}</p>
+              <p className="mt-1.5 text-[13px] leading-relaxed text-zinc-500">{a.text}</p>
             </div>
             {allowDelete && (
               <button
@@ -95,34 +95,43 @@ export function ProfileAddresses({
             )}
           </div>
         ))}
-        {signedIn && !loaded && <div className="skeleton h-20 rounded-2xl" />}
+        {signedIn && !loaded && <div className="skeleton h-24 rounded-[22px]" />}
         {addresses.length === 0 && signedIn && loaded && (
-          <p className="rounded-2xl border border-dashed border-zinc-300 bg-white/70 px-5 py-6 text-center text-sm text-zinc-500">
-            No saved addresses yet. Add one for faster checkout.
-          </p>
+          <div className="rounded-[24px] border border-dashed border-zinc-300/90 bg-white/60 px-6 py-10 text-center">
+            <span className="mx-auto grid size-12 place-items-center rounded-2xl bg-zinc-100 text-zinc-500">
+              <MapPin className="size-5" />
+            </span>
+            <p className="mx-auto mt-4 max-w-sm text-sm leading-relaxed text-zinc-500">
+              No saved addresses yet. Add one and your next checkout will feel instant.
+            </p>
+          </div>
         )}
       </div>
 
       {showForm && (
-        <div className="animate-fade-in mt-3 space-y-2.5 rounded-2xl bg-white p-4 ring-1 ring-zinc-200/80">
+        <div className="animate-fade-in mt-4 space-y-3 rounded-[24px] border border-zinc-200/80 bg-white p-4 shadow-sm sm:p-5">
+          <div>
+            <p className="text-sm font-bold text-zinc-900">Add a new address</p>
+            <p className="mt-0.5 text-xs text-zinc-500">We&apos;ll keep it handy for your next order.</p>
+          </div>
           <input
             value={label}
             onChange={(e) => onLabelChange(e.target.value)}
             placeholder="Label — Home, Work…"
-            className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-[#ef4f5f] focus:outline-none"
+            className="w-full rounded-xl border border-zinc-200 bg-zinc-50/50 px-4 py-3 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-[#ef4f5f] focus:bg-white focus:outline-none focus:ring-4 focus:ring-[#ef4f5f]/5"
           />
           <textarea
             value={text}
             onChange={(e) => onTextChange(e.target.value)}
             placeholder="Flat, street, landmark, city, pincode"
-            rows={2}
-            className="w-full resize-none rounded-xl border border-zinc-200 bg-white px-3.5 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-[#ef4f5f] focus:outline-none"
+            rows={3}
+            className="w-full resize-none rounded-xl border border-zinc-200 bg-zinc-50/50 px-4 py-3 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-[#ef4f5f] focus:bg-white focus:outline-none focus:ring-4 focus:ring-[#ef4f5f]/5"
           />
-          <div className="flex gap-2.5">
+          <div className="flex flex-wrap gap-2.5 pt-1">
             <button
               type="button"
               onClick={() => void onAdd()}
-              className="press rounded-xl bg-[#ef4f5f] px-5 py-2.5 text-sm font-bold text-white transition-colors hover:bg-[#d94150]"
+              className="press rounded-xl bg-[#ef4f5f] px-5 py-2.5 text-sm font-bold text-white shadow-[0_8px_20px_rgba(239,79,95,0.2)] transition-all hover:bg-[#d94150]"
             >
               Save address
             </button>
