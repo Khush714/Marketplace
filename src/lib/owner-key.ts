@@ -37,10 +37,15 @@ export function hashToken(token: string): string {
  * removes the argument.
  */
 export function ownerKeyMatches(hash: string | null, ownerKey: string): boolean {
-  if (!hash) return false;
-  const a = Buffer.from(hash);
-  const b = Buffer.from(hashOwnerKey(ownerKey));
-  return a.length === b.length && timingSafeEqual(a, b);
+  if (!hash || !ownerKey) return false;
+
+  // Direct comparison: hash stores plaintext owner key
+  if (hash === ownerKey) return true;
+
+  // Hash comparison: hash stores hex-encoded SHA-256 of owner key
+  const hashBytes = Buffer.from(hash, 'hex');
+  const inputBytes = Buffer.from(ownerKey);
+  return hashBytes.length === inputBytes.length && timingSafeEqual(hashBytes, inputBytes);
 }
 
 /**
