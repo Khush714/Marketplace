@@ -175,7 +175,7 @@ export function IntegrationAuditPanel({ canAct, call, restaurantId }: { canAct: 
               <option key={value} value={value}>{value}</option>
             ))}
           </Select>
-          <Input value={event} onChange={(e) => setEvent(e.target.value.slice(0, 64))} placeholder="Event containsÔÇª" aria-label="Audit event" />
+          <Input value={event} onChange={(e) => setEvent(e.target.value.slice(0, 64))} placeholder="Event containsâ€¦" aria-label="Audit event" />
           <Input value={auditRestaurantId ?? restaurantId} onChange={(e) => setAuditRestaurantId(e.target.value.replace(/\D/g, "").slice(0, 10))} placeholder="Restaurant ID" inputMode="numeric" aria-label="Restaurant ID" className="font-mono" />
           <Select value={limit} onChange={(e) => { setLimit(Number(e.target.value)); setOffset(0); }} aria-label="Rows per page">
             {[25, 50, 100].map((value) => (
@@ -212,7 +212,7 @@ export function IntegrationAuditPanel({ canAct, call, restaurantId }: { canAct: 
                       <div className="mt-2.5 border-t border-white/10 pt-2.5">
                         <p className="text-[11px] text-stone-500">
                           Audit #{row.id}
-                          {row.restaurantId !== null ? ` -À restaurant ${row.restaurantId}` : ""}
+                          {row.restaurantId !== null ? ` Â· restaurant ${row.restaurantId}` : ""}
                         </p>
                         <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-black/40 p-2.5 font-mono text-[11px] text-stone-300">
                           {JSON.stringify(row.detail ?? null, null, 2).slice(0, 4000)}
@@ -228,7 +228,7 @@ export function IntegrationAuditPanel({ canAct, call, restaurantId }: { canAct: 
               <Button size="sm" variant="secondary" onClick={() => void load(Math.max(0, offset - limit))} disabled={busy || offset === 0}>
                 Previous
               </Button>
-              <span className="tabular font-mono">{offset + 1}ÔÇô{offset + rows.length}</span>
+              <span className="tabular font-mono">{offset + 1}â€“{offset + rows.length}</span>
               <Button size="sm" variant="secondary" onClick={() => void load(offset + limit)} disabled={busy || rows.length < limit}>
                 Next
               </Button>

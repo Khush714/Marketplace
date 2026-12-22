@@ -1,11 +1,10 @@
 "use client";
 
 import { useCallback, useState } from "react";
-import { AlertTriangle, ArrowRightLeft, Check, LoaderCircle, RefreshCw, X } from "lucide-react";
-import { cn } from "@/lib/domain";
-import { useToast } from "@/lib/toast";
-
-type OpsCall = <T>(url: string, init?: RequestInit) => Promise<T>;
+import { AlertTriangle, ArrowRightLeft, Check, RefreshCw, X } from "lucide-react";
+import { cn, formatWhen } from "./format";
+import { useOpsConsole, type OpsCall } from "./ops-console";
+import { Badge, Button, Card, EmptyState, StatusPill, useToast } from "./ui";
 
 interface TransferRow {
   id: number;
@@ -24,6 +23,7 @@ interface TransferRow {
 
 export function TransferPanel({ canAct, call, restaurantId }: { canAct: boolean; call: OpsCall; restaurantId: string }) {
   const { toast } = useToast();
+  const { refreshMeta } = useOpsConsole();
   const [rows, setRows] = useState<TransferRow[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -84,6 +84,7 @@ export function TransferPanel({ canAct, call, restaurantId }: { canAct: boolean;
         });
       }
       void load();
+      void refreshMeta();
     } catch (e) {
       if (e instanceof Error && e.message === "Ops token rejected") {
         toast(e.message, { kind: "error" });
@@ -97,65 +98,48 @@ export function TransferPanel({ canAct, call, restaurantId }: { canAct: boolean;
   };
 
   return (
-    <section className="glass mt-5 rounded-3xl p-5 md:p-6">
-      <div className="flex items-start justify-between gap-3">
+    <div>
+      <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h2 className="flex items-center gap-2 font-display text-base font-bold text-cream-50">
-            <ArrowRightLeft className="size-4.5 text-ember-400" /> Identity transfers
-          </h2>
-          <p className="mt-1 text-[13px] leading-relaxed text-cream-500">
-            Listings asking to take a POS identity from another listing. Approving moves the id,
-            closes the old listing&apos;s checkout, and cancels its in-flight status webhooks.
+          <p className="mb-2 flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.24em] text-brand-400">
+            <ArrowRightLeft className="size-3.5" /> Platform
+          </p>
+          <h1 className="font-display text-[26px] font-bold leading-tight tracking-tight text-stone-50 md:text-[32px]">Identity transfers</h1>
+          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-stone-400">
+            Listings asking to take a POS identity from another listing. Approving moves the id, closes the old listing&apos;s checkout, and cancels its in-flight status webhooks.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => void load()}
-          disabled={!canAct || busy}
-          className="press flex shrink-0 items-center gap-1.5 rounded-xl bg-white/8 px-3.5 py-2 text-xs font-semibold text-cream-200 transition-colors hover:bg-white/12 disabled:opacity-50"
-        >
-          <RefreshCw className={cn("size-3.5", busy && "animate-spin")} />
-          Load
-        </button>
+        <Button variant="secondary" onClick={() => void load()} disabled={!canAct || busy}>
+          <RefreshCw className={cn(busy && "animate-spin", "size-4")} /> Refresh
+        </Button>
       </div>
 
-      {error && (
-        <p className="mt-3 rounded-xl border border-chili-500/30 bg-chili-600/10 px-3.5 py-2.5 text-xs text-chili-300">
-          {error}
-        </p>
-      )}
+      {error ? <div className="mb-4 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-300">{error}</div> : null}
 
-      {loaded && !rows.length && !error && (
-        <p className="mt-4 rounded-xl border border-dashed border-white/12 bg-white/[0.03] px-4 py-6 text-center text-xs text-cream-500">
-          No pending transfer requests.
-        </p>
-      )}
-
-      <div className="mt-4 space-y-3">
+      <div className="space-y-3.5">
         {rows.map((row) => (
-          <div key={row.id} className="rounded-2xl border border-white/10 bg-white/[0.045] p-4">
+          <Card key={row.id} className="animate-fade-up p-5">
             <div className="flex flex-wrap items-center gap-2 text-sm">
-              <span className="font-semibold text-cream-50">{row.requestedBy.name}</span>
-              <ArrowRightLeft className="size-3.5 text-ember-400" />
-              <span className="font-semibold text-cream-300">{row.heldBy?.name ?? "unknown"}</span>
-              <span className="rounded-full bg-white/8 px-2 py-0.5 font-mono text-[11px] text-cream-400">
-                {row.marketplaceId}
-              </span>
+              <span className="font-bold text-stone-50">{row.requestedBy.name}</span>
+              <ArrowRightLeft className="size-4 text-brand-400" />
+              <span className="font-semibold text-stone-300">{row.heldBy?.name ?? "unknown"}</span>
+              <Badge tone="neutral" className="font-mono">{row.marketplaceId}</Badge>
+              <span className="ml-auto"><StatusPill status={row.status} /></span>
             </div>
 
-            <p className="mt-1.5 text-xs text-cream-500">
+            <p className="mt-2 text-xs text-stone-500">
               Requested {formatWhen(row.requestedAt)}
               {row.holderRecordStatus ? ` · holder record ${row.holderRecordStatus}` : ""}
               {row.holderStats.orders > 0 ? ` · ${row.holderStats.orders} orders` : ""}
               {row.holderStats.openOrders > 0 ? ` · ${row.holderStats.openOrders} still open` : ""}
             </p>
 
-            {row.note && <p className="mt-1.5 text-xs italic text-cream-400">&ldquo;{row.note}&rdquo;</p>}
+            {row.note ? <p className="mt-2 text-xs italic text-stone-400">&ldquo;{row.note}&rdquo;</p> : null}
 
             {warnings[row.id]?.length ? (
-              <ul className="mt-3 space-y-1 rounded-xl border border-ember-500/25 bg-ember-500/8 px-3.5 py-2.5">
+              <ul className="mt-3 space-y-1 rounded-xl border border-amber-500/25 bg-amber-500/[0.08] px-3.5 py-2.5">
                 {warnings[row.id].map((w) => (
-                  <li key={w} className="flex items-start gap-1.5 text-[11px] leading-relaxed text-ember-200">
+                  <li key={w} className="flex items-start gap-1.5 text-[11px] leading-relaxed text-amber-200">
                     <AlertTriangle className="mt-px size-3 shrink-0" />
                     {w}
                   </li>
@@ -163,37 +147,23 @@ export function TransferPanel({ canAct, call, restaurantId }: { canAct: boolean;
               </ul>
             ) : null}
 
-            <div className="mt-3.5 flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => void decide(row, "approved")}
-                disabled={deciding === row.id}
-                className="press flex items-center gap-1.5 rounded-xl bg-gradient-to-b from-mint-400 to-mint-600 px-4 py-2 text-xs font-bold text-emerald-950 transition-opacity disabled:opacity-60"
-              >
-                {deciding === row.id ? (
-                  <LoaderCircle className="size-3 animate-spin" />
-                ) : (
-                  <Check className="size-3.5" />
-                )}
-                Approve transfer
-              </button>
-              <button
-                type="button"
-                onClick={() => void decide(row, "denied")}
-                disabled={deciding === row.id}
-                className="press flex items-center gap-1.5 rounded-xl bg-white/8 px-4 py-2 text-xs font-semibold text-cream-200 transition-colors hover:bg-chili-500/20 hover:text-chili-300 disabled:opacity-60"
-              >
-                <X className="size-3.5" />
-                Deny
-              </button>
+            <div className="mt-4 flex flex-wrap gap-2 border-t border-white/[0.07] pt-4">
+              <Button variant="success" onClick={() => void decide(row, "approved")} disabled={deciding === row.id}>
+                {deciding === row.id ? <RefreshCw className="size-4 animate-spin" /> : <Check className="size-4" />} Approve transfer
+              </Button>
+              <Button variant="danger" onClick={() => void decide(row, "denied")} disabled={deciding === row.id}>
+                <X className="size-4" /> Deny
+              </Button>
             </div>
-          </div>
+          </Card>
         ))}
-      </div>
-    </section>
-  );
-}
 
-function formatWhen(iso: string): string {
-  return new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+        {loaded && rows.length === 0 && !error ? (
+          <Card className="p-8">
+            <EmptyState icon={ArrowRightLeft} title="No transfer requests" description="Pending POS identity migrations appear here." />
+          </Card>
+        ) : null}
+      </div>
+    </div>
+  );
 }

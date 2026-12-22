@@ -19,6 +19,10 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const hideCartBar = CART_BAR_HIDDEN.includes(pathname) || pathname.startsWith("/order/");
 
+  // The privileged ops console supplies its own full-screen shell; storefront
+  // chrome (header, bottom nav, cart bar, legal footer) must not wrap it.
+  if (pathname === "/ops" || pathname.startsWith("/ops/")) return <>{children}</>;
+
   return (
     <div className="relative z-10 flex min-h-dvh flex-col">
       <RevealObserver />

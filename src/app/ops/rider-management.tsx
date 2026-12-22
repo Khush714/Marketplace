@@ -15,8 +15,8 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import { cn } from "@/lib/domain";
-import { useToast } from "@/lib/toast";
+import { cn } from "./format";
+import { useToast } from "./ui";
 import {
   canPerformPayoutAction,
   normalizePayoutStatus,

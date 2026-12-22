@@ -1,12 +1,10 @@
 "use client";
 
 import { useCallback, useState } from "react";
-import { Ban, Check, Copy, Flame, KeyRound, LoaderCircle, RefreshCw } from "lucide-react";
-import { cn } from "@/lib/domain";
-import { useToast } from "@/lib/toast";
-import type { ConnectionCodeDto } from "@/lib/types";
-
-type OpsCall = <T>(url: string, init?: RequestInit) => Promise<T>;
+import { Check, Copy, Flame, KeyRound, RefreshCw, Rocket, ShieldCheck } from "lucide-react";
+import { cn } from "./format";
+import { useOpsConsole, type OpsCall } from "./ops-console";
+import { Badge, Button, Card, Input, PageHeader, StatCard, useToast } from "./ui";
 
 interface ListingSetupDto {
   id: number;
@@ -24,6 +22,7 @@ interface ListingSetupDto {
 
 export function ProvisionPanel({ canAct, call, restaurantId }: { canAct: boolean; call: OpsCall; restaurantId: string }) {
   const { toast } = useToast();
+  const { refreshMeta } = useOpsConsole();
   const [rows, setRows] = useState<ListingSetupDto[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -39,7 +38,6 @@ export function ProvisionPanel({ canAct, call, restaurantId }: { canAct: boolean
       const d = await call<{ listings: ListingSetupDto[] }>("/api/ops/owner-key");
       setRows(d.listings ?? []);
       setError(null);
-      setLoaded(true);
     } catch (e) {
       setRows([]);
       setError(e instanceof Error ? e.message : "Could not load listings");
@@ -74,6 +72,7 @@ export function ProvisionPanel({ canAct, call, restaurantId }: { canAct: boolean
         toast(d.warning ?? "Listing already provisioned", { kind: "info" });
       }
       void load();
+      void refreshMeta();
     } catch (e) {
       toast(e instanceof Error ? e.message : "Could not provision listing", { kind: "error" });
     } finally {
@@ -93,9 +92,7 @@ export function ProvisionPanel({ canAct, call, restaurantId }: { canAct: boolean
         toast(d.error ?? "Could not update the featured rail", { kind: "error" });
         return;
       }
-      toast(featured ? `${row.name} is featured tonight` : `${row.name} removed from featured`, {
-        kind: "success",
-      });
+      toast(featured ? `${row.name} is featured tonight` : `${row.name} removed from featured`, { kind: "success" });
       void load();
     } catch (e) {
       toast(e instanceof Error ? e.message : "Could not update the featured rail", { kind: "error" });
@@ -115,166 +112,133 @@ export function ProvisionPanel({ canAct, call, restaurantId }: { canAct: boolean
 
   const stranded = rows.filter((r) => r.needsSetup);
   const ready = rows.filter((r) => !r.needsSetup);
+  const featuredCount = rows.filter((r) => r.featured).length;
 
   return (
-    <section className="glass mt-5 rounded-3xl p-5 md:p-6">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <h2 className="flex items-center gap-2 font-display text-base font-bold text-cream-50">
-            <KeyRound className="size-4.5 text-ember-400" /> Listing provisioning
-          </h2>
-          <p className="mt-1 text-[13px] leading-relaxed text-cream-500">
-            A listing needs an owner key and an external id before it can connect a POS. Issue them
-            here for listings that were seeded without them.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => void load()}
-          disabled={!canAct}
-          className="press flex shrink-0 items-center gap-1.5 rounded-xl bg-white/8 px-3.5 py-2 text-xs font-semibold text-cream-200 transition-colors hover:bg-white/12 disabled:opacity-50"
-        >
-          <RefreshCw className={cn("size-3.5", loaded && "animate-spin")} />
-          Load
-        </button>
+    <div>
+      <PageHeader
+        icon={Rocket}
+        eyebrow="Operations"
+        title="Listing provisioning"
+        description="Issue owner keys and external ids, link POS records and feature listings. Owner keys are shown once and stored only as a hash."
+        actions={
+          <Button variant="secondary" onClick={() => void load()} disabled={!canAct}>
+            <RefreshCw className={cn("size-4", loaded && "animate-spin")} /> Load
+          </Button>
+        }
+      />
+
+      <div className="mb-5 grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <StatCard index={0} label="Total listings" value={rows.length} icon={Rocket} />
+        <StatCard index={1} label="Needs setup" value={stranded.length} icon={KeyRound} delta={stranded.length === 0 ? "Ready" : "Action needed"} deltaPositive={stranded.length === 0} />
+        <StatCard index={2} label="POS linked" value={rows.filter((r) => r.posLinked).length} icon={ShieldCheck} />
+        <StatCard index={3} label="Featured" value={featuredCount} icon={Flame} />
       </div>
 
-      {error && (
-        <p className="mt-3 rounded-xl border border-chili-500/30 bg-chili-600/10 px-3.5 py-2.5 text-xs text-chili-300">
-          {error}
-        </p>
-      )}
+      {error ? <div className="mb-4 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-300">{error}</div> : null}
 
-      {stranded.length > 0 && (
-        <div className="mt-4">
-          <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-ember-400">
-            Needs setup ({stranded.length})
-          </p>
-          <ul className="mt-2 space-y-2.5">
+      {stranded.length > 0 ? (
+        <Card className="p-5 md:p-6">
+          <div className="mb-4 flex items-center gap-2">
+            <h2 className="font-display text-lg font-bold text-stone-50">Needs setup</h2>
+            <Badge tone="warning">{stranded.length}</Badge>
+          </div>
+          <ul className="space-y-3">
             {stranded.map((r) => (
-              <li key={r.id} className="rounded-2xl border border-white/10 bg-white/[0.045] p-3.5">
+              <li key={r.id} className="rounded-2xl border border-white/[0.08] bg-white/[0.035] p-4">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-display text-sm font-bold text-cream-50">{r.name}</span>
-                  <span className="font-mono text-[11px] text-cream-500">#{r.id}</span>
-                  <span className="rounded-full bg-chili-500/15 px-2 py-0.5 text-[11px] font-bold text-chili-400">
-                    {!r.hasOwnerKey ? "no key" : "no external id"}
-                  </span>
+                  <span className="font-display text-sm font-bold text-stone-50">{r.name}</span>
+                  <span className="font-mono text-[11px] text-stone-500">#{r.id}</span>
+                  <Badge tone="danger">{!r.hasOwnerKey ? "no key" : "no external id"}</Badge>
                 </div>
 
-                {!r.hasOwnerKey && (
-                  <div className="mt-2.5 flex flex-col gap-2 sm:flex-row">
-                    <input
+                {!r.hasOwnerKey ? (
+                  <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+                    <Input
                       value={extIds[r.id] ?? ""}
                       onChange={(e) => setExtIds((p) => ({ ...p, [r.id]: e.target.value }))}
                       placeholder={r.externalId ? r.externalId : "external id, e.g. rst_04C3A00CA171"}
-                      className="flex-1 rounded-xl border border-white/10 bg-black/30 px-3 py-2 font-mono text-xs text-cream-50 placeholder:text-cream-600 focus:border-ember-400/60 focus:outline-none"
+                      className="flex-1 font-mono"
                     />
-                    <button
-                      type="button"
-                      onClick={() => void provision(r, false)}
-                      disabled={!canAct || busyId === r.id}
-                      className="press shrink-0 rounded-xl bg-gradient-to-b from-ember-400 to-chili-600 px-3.5 py-2 text-xs font-bold text-white transition-opacity disabled:opacity-50"
-                    >
-                      {busyId === r.id ? "Issuing…" : "Issue owner key"}
-                    </button>
+                    <Button loading={busyId === r.id} disabled={!canAct} onClick={() => void provision(r, false)}>
+                      <KeyRound className="size-4" /> Issue owner key
+                    </Button>
                   </div>
-                )}
+                ) : null}
 
-                {r.hasOwnerKey && !r.externalId && (
-                  <div className="mt-2.5 flex flex-col gap-2 sm:flex-row">
-                    <input
+                {r.hasOwnerKey && !r.externalId ? (
+                  <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+                    <Input
                       value={extIds[r.id] ?? ""}
                       onChange={(e) => setExtIds((p) => ({ ...p, [r.id]: e.target.value }))}
                       placeholder="external id to backfill"
-                      className="flex-1 rounded-xl border border-white/10 bg-black/30 px-3 py-2 font-mono text-xs text-cream-50 placeholder:text-cream-600 focus:border-ember-400/60 focus:outline-none"
+                      className="flex-1 font-mono"
                     />
-                    <button
-                      type="button"
-                      onClick={() => void provision(r, false)}
-                      disabled={!canAct || busyId === r.id}
-                      className="press shrink-0 rounded-xl bg-white/8 px-3 py-2 text-xs font-semibold text-cream-200 transition-colors hover:bg-white/12 disabled:opacity-50"
-                    >
-                      {busyId === r.id ? "Saving…" : "Set external id"}
-                    </button>
+                    <Button variant="secondary" loading={busyId === r.id} disabled={!canAct} onClick={() => void provision(r, false)}>
+                      Set external id
+                    </Button>
                   </div>
-                )}
+                ) : null}
 
-                {issued[r.id] && (
-                  <div className="mt-2.5 rounded-xl border border-mint-400/25 bg-black/25 p-3">
-                    <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-mint-400">
-                      Owner key — shown once
-                    </p>
+                {issued[r.id] ? (
+                  <div className="mt-3 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.07] p-3.5">
+                    <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-emerald-300">Owner key — shown once</p>
                     <div className="mt-2 flex items-center gap-2.5">
-                      <span className="min-w-0 flex-1 truncate rounded-lg bg-black/40 px-3 py-2 font-mono text-xs font-bold text-cream-50">
+                      <span className="min-w-0 flex-1 truncate rounded-lg bg-black/40 px-3 py-2 font-mono text-xs font-bold text-stone-50">
                         {issued[r.id]}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => void copy(r.id, issued[r.id])}
-                        className="press flex shrink-0 items-center gap-1.5 rounded-lg bg-white/8 px-3 py-2 text-xs font-semibold text-cream-200 transition-colors hover:bg-white/12"
-                      >
+                      <Button size="sm" variant="secondary" onClick={() => void copy(r.id, issued[r.id])}>
                         {copiedId === r.id ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
                         {copiedId === r.id ? "Copied" : "Copy"}
-                      </button>
+                      </Button>
                     </div>
-                    <p className="mt-2 text-[11px] leading-relaxed text-cream-500">
+                    <p className="mt-2 text-[11px] leading-relaxed text-stone-400">
                       Store it now. Only a hash is kept, so it cannot be recovered later.
                     </p>
                   </div>
-                )}
+                ) : null}
               </li>
             ))}
           </ul>
-        </div>
-      )}
+        </Card>
+      ) : null}
 
-      {ready.length > 0 && (
-        <div className="mt-5">
-          <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-mint-400">Ready ({ready.length})</p>
-          <ul className="mt-2 space-y-1.5">
+      <Card className="mt-5 p-5 md:p-6">
+        <div className="mb-4 flex items-center gap-2">
+          <h2 className="font-display text-lg font-bold text-stone-50">Ready listings</h2>
+          <Badge tone="success" dot>{ready.length}</Badge>
+        </div>
+        {ready.length === 0 ? (
+          <p className="py-6 text-center text-xs text-stone-500">No provisioned listings yet.</p>
+        ) : (
+          <ul className="space-y-2">
             {ready.map((r) => (
-              <li key={r.id} className="flex flex-wrap items-center gap-2 rounded-xl bg-white/[0.045] px-3.5 py-2.5">
-                <span className="font-display text-sm font-bold text-cream-50">{r.name}</span>
-                <span className="font-mono text-[11px] text-cream-500">{r.externalId ?? "no external id"}</span>
+              <li key={r.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-white/[0.06] bg-white/[0.03] px-3.5 py-2.5">
+                <span className="font-display text-sm font-bold text-stone-50">{r.name}</span>
+                <span className="font-mono text-[11px] text-stone-500">{r.externalId ?? "no external id"}</span>
                 {r.posRestaurantId ? (
-                  <span className="rounded-full bg-mint-500/12 px-2 py-0.5 text-[11px] font-bold text-mint-400">
-                    POS {r.posRestaurantId}
-                  </span>
+                  <Badge tone="success">POS {r.posRestaurantId}</Badge>
                 ) : (
-                  <span className="rounded-full bg-white/8 px-2 py-0.5 text-[11px] font-bold text-cream-500">
-                    not connected to a POS
-                  </span>
+                  <Badge tone="neutral">not connected to a POS</Badge>
                 )}
-                <span className="ml-auto flex items-center gap-3 text-[11px] text-cream-500">
-                  <button
-                    type="button"
+                <span className="ml-auto flex items-center gap-3 text-[11px]">
+                  <Button
+                    size="sm"
+                    variant={r.featured ? "outline" : "secondary"}
+                    loading={featureBusyId === r.id}
+                    disabled={!canAct}
+                    title={r.featured ? "Remove from the home page featured rail" : "Feature on the home page tonight"}
                     onClick={() => void setFeatured(r, !r.featured)}
-                    disabled={!canAct || featureBusyId === r.id}
-                    title={
-                      r.featured
-                        ? "Remove from the home page featured rail"
-                        : "Feature on the home page tonight"
-                    }
-                    className={cn(
-                      "press flex items-center gap-1 rounded-full px-2 py-0.5 font-bold transition-colors disabled:opacity-50",
-                      r.featured
-                        ? "bg-ember-500/20 text-ember-300 hover:bg-ember-500/30"
-                        : "bg-white/8 text-cream-500 hover:bg-white/12",
-                    )}
                   >
-                    {featureBusyId === r.id ? (
-                      <RefreshCw className="size-3 animate-spin" />
-                    ) : (
-                      <Flame className={cn("size-3", !r.featured && "opacity-50")} />
-                    )}
+                    <Flame className={cn("size-3.5", !r.featured && "opacity-60")} />
                     {r.featured ? "Featured" : "Feature"}
-                  </button>
+                  </Button>
                   <button
                     type="button"
                     onClick={() => void provision(r, true)}
                     disabled={!canAct || busyId === r.id}
                     title="Issue a new owner key for this listing. The POS passkey is a separate credential and is left untouched, so an existing connection keeps working."
-                    className="press text-cream-400 underline decoration-white/20 underline-offset-2 transition-colors hover:text-ember-300 disabled:opacity-50"
+                    className="font-semibold text-stone-500 underline decoration-white/20 underline-offset-2 transition hover:text-brand-300 disabled:opacity-50"
                   >
                     rotate key
                   </button>
@@ -282,18 +246,12 @@ export function ProvisionPanel({ canAct, call, restaurantId }: { canAct: boolean
               </li>
             ))}
           </ul>
-        </div>
-      )}
+        )}
+      </Card>
 
-      {loaded && rows.length === 0 && !error && (
-        <p className="mt-4 text-sm text-cream-500">No listings found.</p>
-      )}
-    </section>
+      {loaded && rows.length === 0 && !error ? (
+        <Card className="mt-5 p-8 text-center text-sm text-stone-500">No listings found.</Card>
+      ) : null}
+    </div>
   );
 }
-
-function formatWhen(iso: string): string {
-  return new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
-}
-
-
