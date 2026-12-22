@@ -391,6 +391,9 @@ export const ABUSE_BUDGETS = {
   referralWrite: { limit: 20, windowMs: 10 * MINUTE_MS },
   kdsRead: { limit: 240, windowMs: MINUTE_MS },
   partnerBulkMenu: { limit: 30, windowMs: 10 * MINUTE_MS },
+  riderAdminLogin: { limit: 10, windowMs: 10 * MINUTE_MS },
+  riderAdminWrite: { limit: 30, windowMs: 10 * MINUTE_MS },
+  riderAdminRead: { limit: 120, windowMs: MINUTE_MS },
 } as const satisfies Record<string, AbuseBudget>;
 
 export type AbuseScope = keyof typeof ABUSE_BUDGETS;
