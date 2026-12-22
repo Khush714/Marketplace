@@ -1906,6 +1906,36 @@ export const adminSessions = pgTable(
 
 export type AdminSessionRow = typeof adminSessions.$inferSelect;
 
+/**
+ * Browser sessions for Rider Super Admins using the Marketplace Ops console.
+ *
+ * Separate from `admin_sessions` because that table belongs to the Marketplace
+ * owner-key/Ops surface. Rider credentials are verified in the Rider backend;
+ * only opaque tokens are stored here.
+ */
+export const riderAdminSessions = pgTable(
+  "rider_admin_sessions",
+  {
+    id: serial("id").primaryKey(),
+    tokenHash: text("token_hash").notNull().unique(),
+    csrfHash: text("csrf_hash").notNull(),
+    riderAdminId: uuid("rider_admin_id").notNull(),
+    email: text("email").notNull(),
+    name: text("name").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("rider_admin_sessions_token_hash_idx").on(t.tokenHash),
+    index("rider_admin_sessions_expires_at_idx").on(t.expiresAt),
+    index("rider_admin_sessions_rider_admin_id_idx").on(t.riderAdminId),
+  ],
+);
+
+export type RiderAdminSessionRow = typeof riderAdminSessions.$inferSelect;
+
 // --- Webhook Audit Logs ---
 /**
  * Single-use authorization codes for the first-party Merchant App link flow.
