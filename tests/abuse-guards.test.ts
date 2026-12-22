@@ -219,6 +219,7 @@ test("the owner-key check is the tightest budget in the table", () => {
     "opsCodeRevoke",
     "customerAuthStart",
     "customerAuthVerify",
+    "riderAdminLogin",
   ]);
   for (const [scope, budget] of Object.entries(ABUSE_BUDGETS)) {
     const rate = (budget.limit * 60 * 60 * 1000) / budget.windowMs;

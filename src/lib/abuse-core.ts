@@ -383,6 +383,19 @@ export const ABUSE_BUDGETS = {
   invoiceRead: { limit: 60, windowMs: MINUTE_MS },
   auditRead: { limit: 120, windowMs: MINUTE_MS },
 
+  /**
+   * Rider Super Admin sign-in from the Marketplace Ops console. Credential-grade:
+   * charged before the Rider backend verifies the password. A real admin signs
+   * in a handful of times per shift; ten per ten minutes is enough for retries.
+   */
+  riderAdminLogin: { limit: 10, windowMs: 10 * MINUTE_MS },
+
+  /** Rider admin session checks, whoami, and bounded proxy reads. */
+  riderAdminRead: { limit: 120, windowMs: MINUTE_MS },
+
+  /** Rider admin proxy mutations, including maker-checker approvals. */
+  riderAdminWrite: { limit: 30, windowMs: 10 * MINUTE_MS },
+
   /** KDS/print boards poll while a shift is active; partner bulk edits are rare writes. */
   loyaltyRead: { limit: 120, windowMs: MINUTE_MS },
   opsLoyaltyRead: { limit: 120, windowMs: 10 * MINUTE_MS },
@@ -391,9 +404,6 @@ export const ABUSE_BUDGETS = {
   referralWrite: { limit: 20, windowMs: 10 * MINUTE_MS },
   kdsRead: { limit: 240, windowMs: MINUTE_MS },
   partnerBulkMenu: { limit: 30, windowMs: 10 * MINUTE_MS },
-  riderAdminLogin: { limit: 10, windowMs: 10 * MINUTE_MS },
-  riderAdminWrite: { limit: 30, windowMs: 10 * MINUTE_MS },
-  riderAdminRead: { limit: 120, windowMs: MINUTE_MS },
 } as const satisfies Record<string, AbuseBudget>;
 
 export type AbuseScope = keyof typeof ABUSE_BUDGETS;
