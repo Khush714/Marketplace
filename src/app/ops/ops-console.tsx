@@ -5,6 +5,7 @@ import React, { useCallback, useState } from "react";
 import {
   Activity,
   ArrowRightLeft,
+  Bike,
   ClipboardList,
   KeyRound,
   Play,
@@ -20,6 +21,7 @@ import { ProvisionPanel } from "@/app/ops/provisioning-panel";
 import SupportPanel from "@/app/ops/support-panel";
 import { TransferPanel } from "@/app/ops/transfer-panel";
 import { WorkersPanel } from "@/app/ops/workers-panel";
+import RiderManagement from "@/app/ops/rider-management";
 import { cn } from "@/lib/domain";
 import { useToast } from "@/lib/toast";
 
@@ -122,6 +124,7 @@ export default function OpsConsole({ open }: { open: boolean }) {
     { id: "audit", label: "Integration audit", icon: ClipboardList },
     { id: "transfers", label: "Identity transfers", icon: ArrowRightLeft },
     { id: "workers", label: "Workers", icon: Play },
+    { id: "riders", label: "Rider Management", icon: Bike },
   ];
 
   return (
@@ -175,6 +178,7 @@ export default function OpsConsole({ open }: { open: boolean }) {
         <main className="flex-1">
           {(() => {
             const Panel = PANEL_COMPONENTS[activePanel];
+            if (activePanel === "riders") return <RiderManagement />;
             return Panel ? (
               <Panel canAct={canAct} call={call} restaurantId={restaurantId} />
             ) : null;
