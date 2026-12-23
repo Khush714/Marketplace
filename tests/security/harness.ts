@@ -38,10 +38,8 @@
  *   - `NODE_ENV=production`     -> exactly what a deployed `next start` runs as
  *   - `ORDER_TOKEN_SECRET`, `POS_DELIVERY_OPS_TOKEN`, `RAZORPAY_WEBHOOK_SECRET`,
  *     `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` -> deterministic dummy values
- *   - `NEXT_PUBLIC_APP_URL` deliberately NOT set: the edge-policy host
- *     allowlist resolves `appOrigin()` to `http://localhost:3000`, so only a
- *     `localhost` Host header passes in production mode. Every request here is
- *     therefore made against `http://localhost:<port>` — never 127.0.0.1.
+ *   - `ALLOWED_HOSTS=localhost` explicitly permits the harness random port in production mode,
+ *     regardless of the build-time public URL. Requests use localhost only.
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, createHmac, randomBytes } from "node:crypto";
@@ -918,6 +916,7 @@ export async function prepare(): Promise<{ ok: boolean; reason?: string }> {
     env: {
       ...process.env,
       NODE_ENV: "production",
+      ALLOWED_HOSTS: "localhost",
       DATABASE_URL: TEST_DATABASE_URL,
       ORDER_TOKEN_SECRET,
       POS_DELIVERY_OPS_TOKEN: OPS_TOKEN,
