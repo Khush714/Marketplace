@@ -10,7 +10,8 @@ SELECT
   1,
   'seed'
 FROM generate_series(
-  (SELECT now() AT TIME ZONE 'Asia/Kolkata')::date,
-  (SELECT (now() AT TIME ZONE 'Asia/Kolkata')::date + interval '365 days')
+  (SELECT (now() AT TIME ZONE 'Asia/Kolkata')::date::timestamp),
+  (SELECT (now() AT TIME ZONE 'Asia/Kolkata')::date + interval '365 days'),
+  interval '1 day'
 ) AS d
 ON CONFLICT (calendar_date, region, processing_rail) DO NOTHING;

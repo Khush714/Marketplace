@@ -158,7 +158,8 @@ export async function generateSettlementRecordsForWindow(input: {
       throw new Error(`Settlement blocked for order ${order.id}: discount funding or refund allocation is not recorded.`);
     }
 
-    const grossPaise = order.subtotalCents * 100;
+    // subtotal_cents is already integer paise; scaling by 100 would overpay 100x.
+    const grossPaise = order.subtotalCents;
     const components: SettlementComponents = buildSettlementComponents({
       grossPaise,
       restaurantFundedDiscountPaise: 0,

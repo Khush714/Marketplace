@@ -415,3 +415,10 @@ export function isFrozenBatchStatus(status: PayoutBatchStatus): boolean {
 export function isPaidBatchStatus(status: PayoutBatchStatus): boolean {
   return status === "PAID";
 }
+
+/** Provider payout ids (`pout_...`) are not bank UTRs; only a bank reference is settlement evidence. */
+export function isBankUtr(value: string | null | undefined): boolean {
+  if (typeof value !== "string") return false;
+  const utr = value.trim();
+  return utr.length > 0 && utr.length <= 64 && !utr.toLowerCase().startsWith("pout_");
+}

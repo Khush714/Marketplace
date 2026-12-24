@@ -1,4 +1,4 @@
-﻿-- Additive migration: immutable, versioned restaurant commercial terms.
+-- Additive migration: immutable, versioned restaurant commercial terms.
 -- This file is not executed against any database.
 
 CREATE TABLE IF NOT EXISTS restaurant_agreement_terms (

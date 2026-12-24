@@ -8,11 +8,12 @@
  * Rider payout lifecycle (rider earnings, distinct from marketplace restaurant
  * settlement batches in payout-core.ts):
  *
- *   PENDING -> APPROVED  (approve)
- *   PENDING -> REJECTED  (reject, reason mandatory)
- *   APPROVED -> PAID     (mark paid)
- *   APPROVED -> FAILED   (mark failed, reason mandatory)
- *   PAID / REJECTED / FAILED -> terminal (no further payout mutation)
+ *   PENDING (REQUESTED) -> APPROVED  (approve; does not transfer money)
+ *   PENDING (REQUESTED) -> REJECTED  (reject, reason mandatory)
+ *   APPROVED -> PROCESSING           (start manual transfer)
+ *   PROCESSING -> PAID               (mark paid, UTR/reference mandatory)
+ *   PROCESSING -> FAILED             (mark failed, reason + no-transfer confirmation mandatory)
+ *   PAID (reconcile only) / REJECTED / FAILED -> terminal
  *
  * Rider account lifecycle:
  *
@@ -27,13 +28,13 @@
  *   PENDING -> REJECTED (reject, reason mandatory)
  */
 
-export type PayoutStatus = "PENDING" | "APPROVED" | "PAID" | "FAILED" | "REJECTED";
+export type PayoutStatus = "PENDING" | "APPROVED" | "PROCESSING" | "PAID" | "FAILED" | "REJECTED";
 
 /** Normalize Rider backend payout states for Marketplace policy and display. */
 export function normalizePayoutStatus(status: unknown): PayoutStatus | null {
   const value = typeof status === "string" ? status.toUpperCase() : "";
   if (value === "REQUESTED") return "PENDING";
-  if (["PENDING", "APPROVED", "PAID", "FAILED", "REJECTED"].includes(value)) {
+  if (["PENDING", "APPROVED", "PROCESSING", "PAID", "FAILED", "REJECTED"].includes(value)) {
     return value as PayoutStatus;
   }
   return null;
@@ -49,7 +50,7 @@ export type DocumentStatus = "PENDING" | "VERIFIED" | "REJECTED";
 
 export type RiderAction = "approve" | "reject" | "suspend" | "reactivate" | "deactivate";
 export type DocumentAction = "approve" | "reject";
-export type PayoutAction = "approve" | "reject" | "markPaid" | "markFailed" | "reconcile";
+export type PayoutAction = "approve" | "reject" | "startProcessing" | "markPaid" | "markFailed" | "reconcile";
 
 export class RiderManagementError extends Error {
   constructor(message: string, public readonly code: string) {
@@ -68,14 +69,18 @@ export function canRejectPayout(status: PayoutStatus): boolean {
   return status === "PENDING";
 }
 
-/** A payout may be marked paid only once it has been approved. */
-export function canMarkPayoutPaid(status: PayoutStatus): boolean {
+/** Manual transfer may start only after approval. */
+export function canStartPayoutProcessing(status: PayoutStatus): boolean {
   return status === "APPROVED";
 }
+/** A payout may be marked paid only while processing. */
+export function canMarkPayoutPaid(status: PayoutStatus): boolean {
+  return status === "PROCESSING";
+}
 
-/** A payout may be marked failed only once it has been approved. */
+/** A payout may be marked failed only while processing. */
 export function canMarkPayoutFailed(status: PayoutStatus): boolean {
-  return status === "APPROVED";
+  return status === "PROCESSING";
 }
 
 /** A payout may be reconciled only once it has been paid. */
@@ -95,6 +100,8 @@ export function canPerformPayoutAction(action: PayoutAction, status: PayoutStatu
       return canApprovePayout(status);
     case "reject":
       return canRejectPayout(status);
+    case "startProcessing":
+      return canStartPayoutProcessing(status);
     case "markPaid":
       return canMarkPayoutPaid(status);
     case "markFailed":

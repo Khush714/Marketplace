@@ -21,25 +21,91 @@ test("webhook uses a stable idempotency key (no Date.now) so redeliveries dedupe
   assert.match(webhook, /webhook:/);
 });
 
-test("completePayout skips already-paid instructions and uses a stable ledger idempotency key", () => {
-  const dispatcher = read("src/lib/payout-dispatcher.ts");
-  // Instruction already paid -> early return.
-  assert.match(dispatcher, /if \(instruction\.status === "paid"\) return;/);
+test("completePayout finalizes paid instructions using durable evidence and a stable ledger key", () => {
+  const dispatcher = read("src/lib/payout-dispatcher.ts").replace(/\r\n/g, "\n");
+  // Status alone must never short-circuit ledger/batch/reconciliation finalization.
+  assert.doesNotMatch(dispatcher, /if \(instruction\.status === "paid"\) return;/);
+  // Idempotency relies on durable evidence instead.
+  assert.match(dispatcher, /if \(!existingLedger\)/);
+  assert.match(dispatcher, /if \(!existingRecon\)/);
   // Stable ledger idempotency key (no timestamp).
   assert.match(dispatcher, /ledger:batch_paid:/);
   assert.doesNotMatch(dispatcher, /ledger:batch_paid:[^"]*:${now\.getTime\(\)}/);
   // Reconciliation is idempotent: skips when matched exists.
   assert.match(dispatcher, /existingRecon/);
   assert.match(dispatcher, /eq\(payoutReconciliation\.status, "matched"\)/);
+  // Missing/invalid UTR keeps the exception open rather than falsely matched.
+  assert.match(dispatcher, /missing_utr/);
+  assert.match(dispatcher, /isBankUtr/);
+  // Merchant feed stays in sync: batch becomes PAID with paidAt.
+  assert.match(dispatcher, /set\(\{ status: "PAID", paidAt: now, updatedAt: now \}\)/);
 });
 
-test("recordPayoutStatus dedupes events by idempotencyKey before completing", () => {
-  const dispatcher = read("src/lib/payout-dispatcher.ts");
-  assert.match(dispatcher, /existingEvent.*return;/);
+test("recordPayoutStatus atomically dedupes events before payout mutation", () => {
+  const dispatcher = read("src/lib/payout-dispatcher.ts").replace(/\r\n/g, "\n");
+  const start = dispatcher.indexOf("export async function recordPayoutStatus");
+  const end = dispatcher.indexOf("/**", dispatcher.indexOf("async function completePayout(", start));
+  const fnBody = dispatcher.slice(start, end);
+
+  assert.match(fnBody, /db\.transaction/);
+  assert.match(fnBody, /\.for\("update"\)/);
+  assert.match(fnBody, /\.onConflictDoNothing\(\)/);
+  assert.match(fnBody, /\.returning\(\{ id: marketplacePayoutEvents\.id \}\)/);
+  assert.match(fnBody, /if \(!event\) return;/);
+  assert.match(fnBody, /completePayout\(\s*tx,/);
+});
+
+test("completePayout uses the caller transaction for every database operation", () => {
+  const dispatcher = read("src/lib/payout-dispatcher.ts").replace(/\r\n/g, "\n");
+  const start = dispatcher.indexOf("async function completePayout(");
+  const end = dispatcher.indexOf("\n}\n", start);
+  const fnBody = dispatcher.slice(start, end);
+
+  assert.match(fnBody, /tx\s*\.\s*select/);
+  assert.match(fnBody, /tx\s*\.\s*update/);
+  assert.match(fnBody, /tx\s*\.\s*insert/);
+  assert.doesNotMatch(fnBody, /\bdb\.(select|update|insert)\(/);
+});
+
+test("isBankUtr rejects provider payout ids and accepts bank UTRs", async () => {
+  const { isBankUtr } = await import("../src/lib/payout-core");
+  assert.equal(isBankUtr(null), false);
+  assert.equal(isBankUtr(""), false);
+  assert.equal(isBankUtr("pout_abc123"), false);
+  assert.equal(isBankUtr("POUT_ABC123"), false);
+  assert.equal(isBankUtr("x".repeat(65)), false);
+  assert.equal(isBankUtr("UTR12345678901234567890"), true);
+});
+
+test("payout event idempotency keys are unique in schema.ts and the migration", () => {
+  const indexName = "marketplace_payout_events_idempotency_unique";
+  const schema = read("src/db/schema.ts");
+  const migration = read("src/db/migrations/20261224_payout_event_idempotency.sql");
+  assert.equal(schema.split(indexName).length - 1, 1, "unique index declared once in schema.ts");
+  assert.match(migration, /CREATE UNIQUE INDEX IF NOT EXISTS marketplace_payout_events_idempotency_unique/);
+  assert.match(migration, /WHERE idempotency_key IS NOT NULL/);
+});
+
+test("webhook passes bank UTR into recordPayoutStatus instead of a separate update", () => {
+  const webhook = read("src/app/api/admin/payouts/webhook/route.ts");
+  assert.match(webhook, /bankUtr: utr/);
+  assert.match(webhook, /providerReference: providerPayoutId/);
+  assert.doesNotMatch(webhook, /set\(\{ bankUtr: utr \}\)/);
+});
+
+test("settlement generators do not scale paise by 100", () => {
+  for (const path of [
+    "src/lib/settlement-record-generator.ts",
+    "src/lib/cod-cash-handover-service.ts",
+  ]) {
+    const source = read(path);
+    assert.match(source, /const grossPaise = order\.subtotalCents;/);
+    assert.doesNotMatch(source, /subtotalCents \* 100/);
+  }
 });
 
 test("reversePayout requires paid status and is idempotent-safe", () => {
-  const dispatcher = read("src/lib/payout-dispatcher.ts");
+  const dispatcher = read("src/lib/payout-dispatcher.ts").replace(/\r\n/g, "\n");
   assert.match(dispatcher, /if \(instruction\.status !== "paid"\) throw/);
   assert.match(dispatcher, /status: "reversed"/);
   assert.match(dispatcher, /eventType: "PAYOUT_REVERSED"/);
@@ -64,7 +130,7 @@ test("admin execute route is idempotent and ops-token guarded", () => {
 
 test("admin retry route is idempotent and ops-token guarded", () => {
   const retry = read("src/app/api/admin/payouts/[id]/retry/route.ts");
-  const dispatcher = read("src/lib/payout-dispatcher.ts");
+  const dispatcher = read("src/lib/payout-dispatcher.ts").replace(/\r\n/g, "\n");
   assert.match(retry, /requireOpsToken\(req\)/);
   assert.match(retry, /retryPayout\(/);
   assert.match(dispatcher, /Only failed payouts can be retried/);
@@ -125,7 +191,7 @@ test("batch approval service revalidates authoritative settlement records", () =
 });
 
 test("payout dispatcher dispatch is idempotent by idempotencyKey", () => {
-  const dispatcher = read("src/lib/payout-dispatcher.ts");
+  const dispatcher = read("src/lib/payout-dispatcher.ts").replace(/\r\n/g, "\n");
   assert.match(dispatcher, /idempotencyKey/);
   assert.match(dispatcher, /if \(existing\) \{/);
   assert.match(dispatcher, /return \{/);

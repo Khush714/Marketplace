@@ -14,8 +14,10 @@ import {
   payoutReconciliation,
   restaurants,
 } from "@/db/schema";
-import { eq, and } from "drizzle-orm";
+import { eq, and, inArray } from "drizzle-orm";
+type DbTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 import {
+  isBankUtr,
   isPaidBatchStatus,
   isTerminalBatchStatus,
   normalizePayoutBatchStatus,
@@ -208,9 +210,10 @@ export async function initiatePayoutTransfer(input: {
         };
         providerPayoutId = typeof data.id === "string" && data.id ? data.id : null;
         providerStatus = typeof data.status === "string" ? data.status : "processing";
-        // Razorpay payout response may include UTR directly. Record status once;
-        // recordPayoutStatus performs the paid completion path idempotently.
-        if (data.utr) {
+        // Razorpay payout response may include a bank UTR directly. The provider payout
+        // id is never a bank UTR; recordPayoutStatus finalizes the paid path idempotently.
+        const bankUtr = typeof data.utr === "string" && isBankUtr(data.utr) ? data.utr.trim() : null;
+        if (bankUtr) {
           if (providerPayoutId) {
             await db
               .update(marketplacePayoutInstructions)
@@ -223,6 +226,7 @@ export async function initiatePayoutTransfer(input: {
             newStatus: "paid",
             source: "provider_response",
             providerReference: providerPayoutId ?? undefined,
+            bankUtr,
             actor: input.actor,
             reason: "UTR returned in provider payout response",
             idempotencyKey: `${input.idempotencyKey}:provider_paid`,
@@ -300,110 +304,118 @@ export async function recordPayoutStatus(input: {
   newStatus: string;
   source: string;
   providerReference?: string;
+  bankUtr?: string | null;
   actor?: string;
   reason?: string;
   idempotencyKey?: string;
 }): Promise<void> {
-  const [instruction] = await db
-    .select()
-    .from(marketplacePayoutInstructions)
-    .where(eq(marketplacePayoutInstructions.payoutReference, input.payoutReference))
-    .limit(1);
-  if (!instruction) throw new Error("Payout instruction not found.");
+  await db.transaction(async (tx) => {
+    const [instruction] = await tx
+      .select()
+      .from(marketplacePayoutInstructions)
+      .where(eq(marketplacePayoutInstructions.payoutReference, input.payoutReference))
+      .limit(1)
+      .for("update");
 
-  const now = new Date();
-  const updates: Record<string, unknown> = { status: input.newStatus, updatedAt: now };
+    if (!instruction) throw new Error("Payout instruction not found.");
 
-  if (input.newStatus === "processing") updates.initiatedAt = now;
-  if (input.newStatus === "paid") updates.completedAt = now;
-  if (input.providerReference) updates.providerPayoutId = input.providerReference;
-  if (input.reason !== undefined) updates.failureReason = input.reason;
+    const now = new Date();
+    const bankUtr = input.newStatus === "paid" && isBankUtr(input.bankUtr)
+      ? input.bankUtr!.trim()
+      : null;
 
-  await db
-    .update(marketplacePayoutInstructions)
-    .set(updates)
-    .where(eq(marketplacePayoutInstructions.id, instruction.id));
+    const [event] = await tx
+      .insert(marketplacePayoutEvents)
+      .values({
+        payoutId: instruction.id,
+        eventType: "PAYOUT_STATUS_CHANGED",
+        previousStatus: input.previousStatus,
+        newStatus: input.newStatus,
+        source: input.source,
+        providerReference: input.providerReference ?? null,
+        actor: input.actor ?? null,
+        reason: input.reason ?? null,
+        eventTimestamp: now,
+        idempotencyKey: input.idempotencyKey ?? null,
+        createdAt: now,
+      })
+      .onConflictDoNothing()
+      .returning({ id: marketplacePayoutEvents.id });
 
-  if (input.idempotencyKey) {
-    const [existingEvent] = await db
-      .select({ id: marketplacePayoutEvents.id })
-      .from(marketplacePayoutEvents)
-      .where(and(
-        eq(marketplacePayoutEvents.payoutId, instruction.id),
-        eq(marketplacePayoutEvents.idempotencyKey, input.idempotencyKey),
-      ))
-      .limit(1);
-    if (existingEvent) return;
-  }
+    if (!event) return;
 
-  await db.insert(marketplacePayoutEvents).values({
-    payoutId: instruction.id,
-    eventType: "PAYOUT_STATUS_CHANGED",
-    previousStatus: input.previousStatus,
-    newStatus: input.newStatus,
-    source: input.source,
-    providerReference: input.providerReference ?? null,
-    actor: input.actor ?? null,
-    reason: input.reason ?? null,
-    eventTimestamp: now,
-    idempotencyKey: input.idempotencyKey ?? null,
-    createdAt: now,
+    const updates: Record<string, unknown> = {
+      status: input.newStatus,
+      updatedAt: now,
+    };
+
+    if (input.newStatus === "processing") updates.initiatedAt = now;
+    if (input.newStatus === "paid") updates.completedAt = now;
+    if (input.providerReference) updates.providerPayoutId = input.providerReference;
+    if (bankUtr) updates.bankUtr = bankUtr;
+    if (input.reason !== undefined) updates.failureReason = input.reason;
+
+    await tx
+      .update(marketplacePayoutInstructions)
+      .set(updates)
+      .where(eq(marketplacePayoutInstructions.id, instruction.id));
+
+    if (input.newStatus === "paid") {
+      await completePayout(
+        tx,
+        input.payoutReference,
+        bankUtr,
+        input.actor ?? "system",
+      );
+    }
   });
-
-  // When provider confirms paid, move ledger processing -> paid and create
-  // reconciliation record. This is the single source of truth for "paid".
-  if (input.newStatus === "paid") {
-    await completePayout(
-      input.payoutReference,
-      input.providerReference ?? null,
-      input.actor ?? "system",
-    );
-  }
 }
 
 /**
- * Internal: finalize a paid payout. Moves ledger processing -> paid, creates
- * reconciliation record, updates batch status to PAID.
+ * Internal: finalize a paid payout. Moves ledger processing -> paid, updates
+ * the batch to PAID so the Merchant feed mirrors it, and creates a
+ * reconciliation record with UTR evidence.
  *
- * Idempotent: if the instruction is already "paid", the ledger and
- * reconciliation writes are skipped so redelivered provider confirmations
- * cannot duplicate money movements.
+ * Idempotent on durable evidence, not on the instruction's status: a paid
+ * instruction from an earlier partial write can still be completed by a later
+ * provider confirmation without double-posting the ledger or reconciliation.
  */
 async function completePayout(
+  tx: DbTx,
   payoutReference: string,
   utr: string | null,
   actor: string,
 ): Promise<void> {
   const now = new Date();
 
-  const [instruction] = await db
+  const [instruction] = await tx
     .select()
     .from(marketplacePayoutInstructions)
     .where(eq(marketplacePayoutInstructions.payoutReference, payoutReference))
     .limit(1);
   if (!instruction) return;
 
-  // Already finalized: skip all side effects (idempotent replay guard).
-  if (instruction.status === "paid") return;
+  const bankUtr = utr && isBankUtr(utr) ? utr.trim() : null;
+  let wroteSideEffect = false;
 
-  // Bank UTR recorded from provider confirmation.
-  if (utr) {
-    await db
+  if (bankUtr && bankUtr !== instruction.bankUtr) {
+    await tx
       .update(marketplacePayoutInstructions)
-      .set({ bankUtr: utr, updatedAt: now })
+      .set({ bankUtr, updatedAt: now })
       .where(eq(marketplacePayoutInstructions.id, instruction.id));
+    wroteSideEffect = true;
   }
 
   // Ledger: processing -> paid. Stable idempotency key so a retry of this
   // function cannot insert a duplicate ledger row for the same payout.
   const ledgerIdempotencyKey = `ledger:batch_paid:${payoutReference}`;
-  const [existingLedger] = await db
+  const [existingLedger] = await tx
     .select({ id: settlementLedgerEntries.id })
     .from(settlementLedgerEntries)
     .where(eq(settlementLedgerEntries.idempotencyKey, ledgerIdempotencyKey))
     .limit(1);
   if (!existingLedger) {
-    await db.insert(settlementLedgerEntries).values({
+    await tx.insert(settlementLedgerEntries).values({
       restaurantId: instruction.restaurantId,
       entryType: "batch_paid",
       debitAccount: "processing",
@@ -413,41 +425,43 @@ async function completePayout(
       referenceType: "payout",
       referenceId: payoutReference,
       balanceAfterPaise: null,
-      description: `Payout ${payoutReference} confirmed paid${utr ? ` (UTR: ${utr})` : ""}`,
+      description: `Payout ${payoutReference} confirmed paid${bankUtr ? ` (UTR: ${bankUtr})` : ""}`,
       idempotencyKey: ledgerIdempotencyKey,
       createdBy: actor,
       sourceSystem: "marketplace",
       createdAt: now,
     });
+    wroteSideEffect = true;
   }
 
-  // Update batch status to PAID if linked.
+  // Update batch status to PAID if linked so Merchant sees the same payout state.
   if (instruction.batchId) {
-    const [batch] = await db
+    const [batch] = await tx
       .select()
       .from(merchantPayoutBatches)
       .where(eq(merchantPayoutBatches.id, instruction.batchId))
       .limit(1);
     if (batch && !isTerminalBatchStatus(batch.status as any)) {
-      await db
+      await tx
         .update(merchantPayoutBatches)
         .set({ status: "PAID", paidAt: now, updatedAt: now })
         .where(eq(merchantPayoutBatches.id, batch.id));
 
-      await db.insert(merchantPayoutEvents).values({
+      await tx.insert(merchantPayoutEvents).values({
         restaurantId: instruction.restaurantId,
         batchId: batch.id,
         eventType: "BATCH_PAID",
-        detail: { reference: batch.reference, payoutReference, utr },
+        detail: { reference: batch.reference, payoutReference, utr: bankUtr },
         createdAt: now,
       });
+      wroteSideEffect = true;
     }
   }
 
-  // Reconciliation record: expected vs actual amount. Idempotent: skip if a
-  // matched reconciliation already exists for this batch.
+  // Reconciliation record: expected vs actual amount, with bank UTR evidence.
+  // Resolve any active row first to honour payout_reconciliation_batch_open_idx.
   if (instruction.batchId) {
-    const [existingRecon] = await db
+    const [existingRecon] = await tx
       .select({ id: payoutReconciliation.id })
       .from(payoutReconciliation)
       .where(and(
@@ -457,33 +471,49 @@ async function completePayout(
       ))
       .limit(1);
     if (!existingRecon) {
-      await db.insert(payoutReconciliation).values({
+      const hasUtr = isBankUtr(bankUtr ?? instruction.bankUtr);
+      await tx
+        .update(payoutReconciliation)
+        .set({ status: "resolved", resolvedAt: now, resolvedBy: actor })
+        .where(and(
+          eq(payoutReconciliation.batchId, instruction.batchId),
+          eq(payoutReconciliation.restaurantId, instruction.restaurantId),
+          inArray(payoutReconciliation.status, ["open", "matched", "exception"]),
+        ));
+      await tx.insert(payoutReconciliation).values({
         restaurantId: instruction.restaurantId,
         batchId: instruction.batchId,
         payoutInstructionId: instruction.id,
-        reconciliationDate: now.toISOString(),
+        reconciliationDate: now.toISOString().slice(0, 10),
         expectedAmountPaise: instruction.amountPaise,
         actualAmountPaise: instruction.amountPaise,
         variancePaise: 0,
-        status: "matched",
+        status: hasUtr ? "matched" : "open",
+        exceptionKind: hasUtr ? null : "missing_utr",
+        exceptionDetail: hasUtr ? null : "Provider confirmed payment but no bank UTR is recorded.",
+        resolvedAt: hasUtr ? now : null,
+        resolvedBy: hasUtr ? actor : null,
         createdAt: now,
         updatedAt: now,
       });
+      wroteSideEffect = true;
     }
   }
 
-  await db.insert(financialAuditEvents).values({
-    restaurantId: instruction.restaurantId,
-    eventType: "PAYOUT_CONFIRMED_PAID",
-    entityType: "payout_instruction",
-    entityId: instruction.id.toString(),
-    previousValues: { status: instruction.status },
-    newValues: { status: "paid", bankUtr: utr },
-    actor,
-    reason: "Provider confirmed payout payment; UTR recorded",
-    sourceSystem: "marketplace",
-    createdAt: now,
-  });
+  if (wroteSideEffect) {
+    await tx.insert(financialAuditEvents).values({
+      restaurantId: instruction.restaurantId,
+      eventType: "PAYOUT_CONFIRMED_PAID",
+      entityType: "payout_instruction",
+      entityId: instruction.id.toString(),
+      previousValues: { status: instruction.status },
+      newValues: { status: "paid", bankUtr },
+      actor,
+      reason: "Provider confirmed payout payment; UTR recorded",
+      sourceSystem: "marketplace",
+      createdAt: now,
+    });
+  }
 }
 
 /**

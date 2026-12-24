@@ -1,5 +1,5 @@
 -- Restaurant Partner Agreement: digital onboarding and eSign tracking
-CREATE TABLE restaurant_agreements (
+CREATE TABLE IF NOT EXISTS restaurant_agreements (
   id serial primary key,
   restaurant_id integer not null unique references restaurants(id) on delete cascade,
   status text not null default 'unsigned', -- unsigned, reviewed, signed, activated
@@ -20,11 +20,11 @@ CREATE TABLE restaurant_agreements (
   signed_at timestamp with time zone,
   activated_at timestamp with time zone
 );
-CREATE INDEX restaurant_agreements_restaurant_idx ON restaurant_agreements(restaurant_id);
-CREATE INDEX restaurant_agreements_status_idx ON restaurant_agreements(status);
+CREATE INDEX IF NOT EXISTS restaurant_agreements_restaurant_idx ON restaurant_agreements(restaurant_id);
+CREATE INDEX IF NOT EXISTS restaurant_agreements_status_idx ON restaurant_agreements(status);
 
 -- Append-only agreement execution audit trail
-CREATE TABLE agreement_events (
+CREATE TABLE IF NOT EXISTS agreement_events (
   id serial primary key,
   agreement_id integer not null references restaurant_agreements(id) on delete cascade,
   event_type text not null,
@@ -37,5 +37,5 @@ CREATE TABLE agreement_events (
   reason text,
   created_at timestamp with time zone not null default now()
 );
-CREATE INDEX agreement_events_agreement_idx ON agreement_events(agreement_id, created_at);
-CREATE INDEX agreement_events_event_idx ON agreement_events(event_type, created_at);
+CREATE INDEX IF NOT EXISTS agreement_events_agreement_idx ON agreement_events(agreement_id, created_at);
+CREATE INDEX IF NOT EXISTS agreement_events_event_idx ON agreement_events(event_type, created_at);

@@ -111,6 +111,46 @@ function when(value: unknown): string {
   return Number.isNaN(d.getTime()) ? value : d.toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
 }
 
+function maskDestination(value: unknown): string {
+  const raw = typeof value === "string" ? value.trim() : "";
+  if (!raw) return "-";
+  if (raw.includes("@")) {
+    const [name, domain] = raw.split("@");
+    const head = name.slice(0, Math.min(2, name.length));
+    return head + "*".repeat(Math.max(2, name.length - head.length)) + "@" + (domain ?? "");
+  }
+  const compact = raw.replace(/\s+/g, "");
+  if (compact.length <= 4) return "****";
+  return "*".repeat(Math.max(0, compact.length - 4)) + compact.slice(-4);
+}
+
+function pickText(row: Row, keys: string[]): string {
+  for (const key of keys) {
+    const value = row[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
+    if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  }
+  return "-";
+}
+
+function pickPaise(row: Row, keys: string[]): unknown {
+  for (const key of keys) {
+    const v = row[key];
+    if (v !== undefined && v !== null && v !== "") return v;
+  }
+  return null;
+}
+
+const PAYOUT_REF_KEYS = ["payoutRef", "reference", "payoutReference", "utr", "providerReference", "transactionReference"];
+
+function payoutReferenceIsValid(value: unknown): boolean {
+  return typeof value === "string" && value.trim().length >= 6 && value.trim().length <= 80;
+}
+
+function confirmationReasonIsValid(value: unknown): boolean {
+  return typeof value === "string" && value.trim().length >= 3;
+}
+
 function freshKey(prefix: string): string {
   const random = typeof crypto !== "undefined" && "randomUUID" in crypto
     ? crypto.randomUUID()
@@ -236,6 +276,7 @@ export default function RiderManagement() {
   const [form, setForm] = useState<Record<string, string>>({});
   const [selected, setSelected] = useState<Record<string, string>>({});
   const [confirm, setConfirm] = useState<Confirmation | null>(null);
+  const [noTransferConfirmed, setNoTransferConfirmed] = useState(false);
   const busyRef = useRef(false);
 
   const loadSession = useCallback(async () => {
@@ -328,6 +369,14 @@ export default function RiderManagement() {
             call("finance/adjustments"),
           ]);
           setData({ summary, payouts, adjustments });
+          const freshPayouts = rowsOf(payouts);
+          setSelected((prev) => {
+            if (!prev.payout) return prev;
+            const row = freshPayouts.find((p) => text(p.id) === prev.payout);
+            if (!row) return prev;
+            const nextStatus = normalizePayoutStatus(row.status) ?? text(row.status);
+            return nextStatus === prev.payoutStatus ? prev : { ...prev, payoutStatus: nextStatus };
+          });
           break;
         }
         case "support": {
@@ -399,6 +448,33 @@ export default function RiderManagement() {
     }
   }, [call, selected.rider]);
 
+  const openPayoutDetail = useCallback(async (row: Row) => {
+    const id = text(row.id);
+    const status = normalizePayoutStatus(row.status) ?? text(row.status);
+    setSelected((prev) => ({ ...prev, payout: id, payoutStatus: status }));
+    // Never carry UTR, statement or reason inputs from a previously selected payout.
+    setForm((prev) => ({ ...prev, payoutRef: "", statementRef: "", financeReason: "", confirmationReason: "" }));
+    setDetail({ payout: row, audit: null, history: null });
+    setActionBusy(true);
+    setError(null);
+    try {
+      const riderId = pickText(row, ["riderId", "rider_id"]);
+      const [auditRes, historyRes] = await Promise.allSettled([
+        call("audit?entityType=PAYOUT&entityId=" + encodeURIComponent(id) + "&limit=20"),
+        riderId !== "-" ? call("finance/payouts?riderId=" + encodeURIComponent(riderId) + "&limit=10") : Promise.resolve(null),
+      ]);
+      setDetail({
+        payout: row,
+        audit: auditRes.status === "fulfilled" ? auditRes.value : null,
+        history: historyRes.status === "fulfilled" ? historyRes.value : null,
+      });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not load payout details");
+    } finally {
+      setActionBusy(false);
+    }
+  }, [call]);
+
   const runAction = useCallback(async (message: string, action: () => Promise<unknown>) => {
     setActionBusy(true);
     setError(null);
@@ -418,15 +494,24 @@ export default function RiderManagement() {
 
   const openConfirmation = (confirmation: Confirmation) => {
     setError(null);
-    setForm((prev) => ({ ...prev, confirmationReason: "" }));
+    setNoTransferConfirmed(false);
+    setForm((prev) => ({
+      ...prev,
+      confirmationReason: "",
+      payoutRef: confirmation.label === "markPaid" && typeof confirmation.body.payoutRef === "string" ? confirmation.body.payoutRef : "",
+      statementRef: confirmation.label === "reconcile" && typeof confirmation.body.statementRef === "string" ? confirmation.body.statementRef : "",
+    }));
     setConfirm(confirmation);
   };
 
   const closeConfirmation = () => {
     setConfirm(null);
+    setNoTransferConfirmed(false);
     setForm((prev) => {
       const next = { ...prev };
       delete next.confirmationReason;
+      next.payoutRef = "";
+      next.statementRef = "";
       return next;
     });
   };
@@ -439,16 +524,37 @@ export default function RiderManagement() {
         setError(check.message);
         return;
       }
+      if (!confirmationReasonIsValid(form.confirmationReason)) {
+        setError("A reason of at least 3 characters is required.");
+        return;
+      }
+    }
+    const ref = (form.payoutRef ?? "").trim();
+    const statementRef = (form.statementRef ?? "").trim();
+    if (confirm.label === "markPaid" && !payoutReferenceIsValid(ref)) {
+      setError("A UTR/reference of at least 6 characters is required before marking a payout paid.");
+      return;
+    }
+    if (confirm.label === "reconcile" && statementRef.length < 3) {
+      setError("A bank statement reference is required to reconcile a paid payout.");
+      return;
+    }
+    if (confirm.label === "markFailed" && !noTransferConfirmed) {
+      setError("Confirm that no transfer occurred before marking this payout failed.");
+      return;
     }
     const body = {
       ...confirm.body,
+      ...(confirm.label === "markFailed" ? { confirmNoTransfer: true } : {}),
+      ...(confirm.label === "markPaid" ? { payoutRef: ref } : {}),
+      ...(confirm.label === "reconcile" ? { statementRef } : {}),
       ...(confirm.reasonRequired && form.confirmationReason?.trim() ? { reason: form.confirmationReason.trim() } : {}),
     };
     setActionBusy(true);
     setError(null);
     try {
-      await mutate(confirm.path, body, `${confirm.label}-${Date.now()}`, confirm.method);
-      toast(`${confirm.label} saved`, { kind: "success" });
+      await mutate(confirm.path, body, confirm.label + "-" + Date.now(), confirm.method);
+      toast(confirm.label + " saved", { kind: "success" });
       setDetail(null);
       setConfirm(null);
       await loadPanel();
@@ -587,6 +693,7 @@ export default function RiderManagement() {
           <option value="">All statuses</option>
           <option value="PENDING">Pending</option>
           <option value="APPROVED">Approved</option>
+          <option value="PROCESSING">Processing</option>
           <option value="PAID">Paid</option>
           <option value="FAILED">Failed</option>
           <option value="REJECTED">Rejected</option>
@@ -1048,9 +1155,19 @@ export default function RiderManagement() {
     const payouts = rowsOf(d.payouts);
     const adjustments = rowsOf(d.adjustments);
     const payoutId = selected.payout ?? "";
-    const selectedPayoutStatus = normalizePayoutStatus(selected.payoutStatus);
     const filteredPayouts = filter.payoutStatus ? payouts.filter((r) => normalizePayoutStatus(r.status) === filter.payoutStatus) : payouts;
     const filteredAdjustments = filter.adjustmentStatus ? adjustments.filter((r) => text(r.status).toUpperCase() === filter.adjustmentStatus) : adjustments;
+    const payoutDetail = isRow(detail) ? detail : {};
+    const payoutRow = isRow(payoutDetail.payout) ? (payoutDetail.payout as Row) : (payouts.find((r) => text(r.id) === payoutId) ?? null);
+    const selectedPayoutStatus = normalizePayoutStatus((payoutRow as Row | null)?.status) ?? normalizePayoutStatus(selected.payoutStatus);
+    const payoutAudit = rowsOf(payoutDetail.audit);
+    const historyRows = rowsOf(payoutDetail.history).length ? rowsOf(payoutDetail.history) : rowsOf((payoutRow as Row | null)?.payouts);
+    const selectedRiderId = payoutRow ? pickText(payoutRow as Row, ["riderId", "rider_id"]) : "-";
+    const payoutRefValue = (form.payoutRef ?? "").trim();
+    const canMarkPaidNow = selectedPayoutStatus !== null && canPerformPayoutAction("markPaid", selectedPayoutStatus) && payoutReferenceIsValid(payoutRefValue);
+    const detailEntries = payoutRow && isRow(payoutRow)
+      ? Object.entries(payoutRow).filter(([k, v]) => v !== null && v !== undefined && typeof v !== "object" && !/(account|upi|ifsc|bank|destination|holder|beneficiary|email|phone|mobile)/i.test(k)).slice(0, 24)
+      : [];
     return (
       <>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -1064,109 +1181,42 @@ export default function RiderManagement() {
           data={filteredPayouts}
           empty="No payouts match this filter."
           selectedId={payoutId}
-          onSelect={(r) => setSelected((prev) => ({ ...prev, payout: text(r.id), payoutStatus: normalizePayoutStatus(r.status) ?? text(r.status) }))}
+          onSelect={(r) => void openPayoutDetail(r)}
           columns={[
-            { label: "Rider", cell: (r) => text(r.riderName) },
-            { label: "Amount", cell: (r) => money(r.amountPaise) },
-            { label: "Period", cell: (r) => text(r.period) },
+            { label: "Payout ID", cell: (r) => <span className="font-semibold text-cream-100">{pickText(r, ["id", "payoutId"])}</span> },
+            { label: "Rider", cell: (r) => <span>{pickText(r, ["riderName", "riderFullName", "name"])}<span className="block text-[10px] text-cream-500">ID: {pickText(r, ["riderId", "rider_id"])}</span></span> },
+            { label: "Requested", cell: (r) => money(pickPaise(r, ["amountPaise", "requestedAmountPaise", "amount"])) },
+            { label: "Available / Reserved", cell: (r) => <span>{money(pickPaise(r, ["availableBalancePaise", "availablePaise", "balancePaise", "walletAvailablePaise"]))}<span className="block text-[10px] text-cream-500">Reserved {money(pickPaise(r, ["reservedBalancePaise", "reservedPaise", "walletReservedPaise"]))}</span></span> },
+            { label: "Requested at", cell: (r) => when(pickText(r, ["requestedAt", "createdAt", "created_at", "submittedAt"])) },
+            { label: "Destination", cell: (r) => <span>{pickText(r, ["destinationType", "method", "payoutMethod", "paymentMethod"])}<span className="block text-[10px] text-cream-500">{maskDestination(pickText(r, ["destinationMasked", "destination", "upiIdMasked", "upiId", "bankAccountMasked", "bankAccountNumber", "accountNumberMasked"]))}</span></span> },
             { label: "Status", cell: (r) => statusPill(normalizePayoutStatus(r.status) ?? r.status) },
-            { label: "Reference", cell: (r) => text(r.reference ?? r.payoutReference) },
+            { label: "UTR / Ref", cell: (r) => pickText(r, PAYOUT_REF_KEYS) },
             {
               label: "Action",
               cell: (r) => {
                 const id = text(r.id);
                 const st = normalizePayoutStatus(r.status);
+                const rowRef = pickText(r, PAYOUT_REF_KEYS);
+                const rowRefValue = rowRef === "-" ? "" : rowRef;
                 return (
                   <span className="flex gap-1.5 flex-wrap">
                     {st !== null && canPerformPayoutAction("approve", st) && (
-                      <button
-                        type="button"
-                        disabled={actionBusy}
-                        className={BUTTON}
-                        onClick={() =>
-                          openConfirmation({
-                            kind: "payout",
-                            path: `finance/payouts/${encodeURIComponent(id)}/approve`,
-                            label: "approve",
-                            body: {},
-                            reasonRequired: false,
-                          })
-                        }
-                      >
-                        Approve
-                      </button>
+                      <button type="button" disabled={actionBusy} className={BUTTON} onClick={() => openConfirmation({ kind: "payout", path: "finance/payouts/" + encodeURIComponent(id) + "/approve", label: "approve", body: {}, reasonRequired: false })}>Approve</button>
                     )}
                     {st !== null && canPerformPayoutAction("reject", st) && (
-                      <button
-                        type="button"
-                        disabled={actionBusy}
-                        className={DANGER}
-                        onClick={() =>
-                          openConfirmation({
-                            kind: "payout",
-                            path: `finance/payouts/${encodeURIComponent(id)}/reject`,
-                            label: "reject",
-                            body: {},
-                            reasonRequired: true,
-                          })
-                        }
-                      >
-                        Reject
-                      </button>
+                      <button type="button" disabled={actionBusy} className={DANGER} onClick={() => openConfirmation({ kind: "payout", path: "finance/payouts/" + encodeURIComponent(id) + "/reject", label: "reject", body: {}, reasonRequired: true })}>Reject</button>
+                    )}
+                    {st !== null && canPerformPayoutAction("startProcessing", st) && (
+                      <button type="button" disabled={actionBusy} className={BUTTON} onClick={() => openConfirmation({ kind: "payout", path: "finance/payouts/" + encodeURIComponent(id) + "/processing", label: "startProcessing", body: {}, reasonRequired: false })}>Start processing</button>
                     )}
                     {st !== null && canPerformPayoutAction("markPaid", st) && (
-                      <button
-                        type="button"
-                        disabled={actionBusy}
-                        className={BUTTON}
-                        onClick={() =>
-                          openConfirmation({
-                            kind: "payout",
-                            path: `finance/payouts/${encodeURIComponent(id)}/paid`,
-                            label: "markPaid",
-                            body: { payoutRef: form.payoutRef ?? "" },
-                            reasonRequired: false,
-                          })
-                        }
-                      >
-                        Mark paid
-                      </button>
+                      <button type="button" disabled={actionBusy || !payoutReferenceIsValid(rowRefValue)} className={BUTTON} onClick={() => openConfirmation({ kind: "payout", path: "finance/payouts/" + encodeURIComponent(id) + "/paid", label: "markPaid", body: { payoutRef: rowRefValue }, reasonRequired: false })}>Mark paid</button>
                     )}
                     {st !== null && canPerformPayoutAction("markFailed", st) && (
-                      <button
-                        type="button"
-                        disabled={actionBusy}
-                        className={DANGER}
-                        onClick={() =>
-                          openConfirmation({
-                            kind: "payout",
-                            path: `finance/payouts/${encodeURIComponent(id)}/failed`,
-                            label: "markFailed",
-                            body: { reason: form.financeReason ?? "" },
-                            reasonRequired: true,
-                          })
-                        }
-                      >
-                        Mark failed
-                      </button>
+                      <button type="button" disabled={actionBusy} className={DANGER} onClick={() => openConfirmation({ kind: "payout", path: "finance/payouts/" + encodeURIComponent(id) + "/failed", label: "markFailed", body: { confirmNoTransfer: true }, reasonRequired: true })}>Mark failed</button>
                     )}
                     {st !== null && canPerformPayoutAction("reconcile", st) && (
-                      <button
-                        type="button"
-                        disabled={actionBusy}
-                        className={BUTTON}
-                        onClick={() =>
-                          openConfirmation({
-                            kind: "payout",
-                            path: `finance/payouts/${encodeURIComponent(id)}/reconcile`,
-                            label: "reconcile",
-                            body: { statementRef: form.statementRef ?? "" },
-                            reasonRequired: false,
-                          })
-                        }
-                      >
-                        Reconcile
-                      </button>
+                      <button type="button" disabled={actionBusy} className={BUTTON} onClick={() => openConfirmation({ kind: "payout", path: "finance/payouts/" + encodeURIComponent(id) + "/reconcile", label: "reconcile", body: { statementRef: "" }, reasonRequired: false })}>Reconcile</button>
                     )}
                   </span>
                 );
@@ -1174,21 +1224,108 @@ export default function RiderManagement() {
             },
           ]}
         />
+
         {payoutId && (
-          <div className="mt-3 flex flex-wrap items-end gap-2 rounded-xl border border-white/10 bg-black/25 p-3">
-            <span className="mr-auto text-[11px] text-cream-400">Selected payout <b className="text-cream-100">{payoutId}</b></span>
-            {(selectedPayoutStatus === null || isTerminalPayoutStatus(selectedPayoutStatus)) && (
-              <span className="text-[11px] text-cream-500">Paid payouts cannot be approved, rejected or marked again.</span>
+          <div className="mt-3 rounded-xl border border-white/10 bg-black/25 p-3">
+            <div className="flex flex-wrap items-start gap-3">
+              <div className="min-w-0 flex-1">
+                <p className="text-[11px] text-cream-400">Selected payout <b className="text-cream-100">{payoutId}</b> <span className="text-cream-500">(rider {selectedRiderId})</span></p>
+                <p className="mt-1 text-[11px] text-cream-500">Status: <b className="text-cream-200">{text(selectedPayoutStatus ?? "UNKNOWN")}</b>. Approving does not send money. Start processing only when you are about to make the manual bank/UPI transfer.</p>
+              </div>
+              <div className="grid grid-cols-2 gap-2 text-[11px] text-cream-300 sm:grid-cols-4">
+                <div><p className="text-cream-500">Requested</p><p className="font-semibold text-cream-100">{money(pickPaise((payoutRow ?? {}) as Row, ["amountPaise", "requestedAmountPaise", "amount"]))}</p><p className="text-[10px] text-cream-500">{when(pickText((payoutRow ?? {}) as Row, ["requestedAt", "createdAt", "created_at"]))}</p></div>
+                <div><p className="text-cream-500">Available</p><p className="font-semibold text-cream-100">{money(pickPaise((payoutRow ?? {}) as Row, ["availableBalancePaise", "availablePaise", "balancePaise", "walletAvailablePaise"]))}</p><p className="text-[10px] text-cream-500">Reserved {money(pickPaise((payoutRow ?? {}) as Row, ["reservedBalancePaise", "reservedPaise", "walletReservedPaise"]))}</p></div>
+                <div><p className="text-cream-500">Destination</p><p className="font-semibold text-cream-100">{pickText((payoutRow ?? {}) as Row, ["destinationType", "method", "payoutMethod", "paymentMethod"])}</p><p className="text-[10px] text-cream-500">{maskDestination(pickText((payoutRow ?? {}) as Row, ["destinationMasked", "destination", "upiIdMasked", "upiId", "bankAccountMasked", "bankAccountNumber", "accountNumberMasked"]))}</p></div>
+                <div><p className="text-cream-500">UTR / reference</p><p className="font-semibold text-cream-100">{pickText((payoutRow ?? {}) as Row, PAYOUT_REF_KEYS)}</p></div>
+              </div>
+            </div>
+
+            {(selectedPayoutStatus !== null && (!isTerminalPayoutStatus(selectedPayoutStatus) || selectedPayoutStatus === "PAID")) && (
+              <div className="mt-3 flex flex-wrap items-end gap-2">
+                <label className="flex flex-col gap-1 text-[10px] uppercase tracking-wider text-cream-500">UTR / reference (required for Mark paid)
+                  <input className={INPUT} value={form.payoutRef ?? ""} onChange={(e) => setFormValue("payoutRef", e.target.value)} placeholder="Enter bank/UPI UTR" aria-label="Payout reference" />
+                </label>
+                <label className="flex flex-col gap-1 text-[10px] uppercase tracking-wider text-cream-500">Statement reference
+                  <input className={INPUT} value={form.statementRef ?? ""} onChange={(e) => setFormValue("statementRef", e.target.value)} placeholder="Optional reconcile ref" aria-label="Statement reference" />
+                </label>
+                <label className="flex flex-col gap-1 text-[10px] uppercase tracking-wider text-cream-500">Failure / rejection reason
+                  <input className={INPUT} value={form.financeReason ?? ""} onChange={(e) => setFormValue("financeReason", e.target.value)} placeholder="Required for reject/fail" aria-label="Failure reason" />
+                </label>
+                {selectedPayoutStatus === "PENDING" && (
+                  <>
+                    <button type="button" disabled={actionBusy} className={BUTTON} onClick={() => openConfirmation({ kind: "payout", path: "finance/payouts/" + encodeURIComponent(payoutId) + "/approve", label: "approve", body: {}, reasonRequired: false })}>Approve</button>
+                    <button type="button" disabled={actionBusy} className={DANGER} onClick={() => openConfirmation({ kind: "payout", path: "finance/payouts/" + encodeURIComponent(payoutId) + "/reject", label: "reject", body: {}, reasonRequired: true })}>Reject</button>
+                  </>
+                )}
+                {selectedPayoutStatus === "APPROVED" && (
+                  <button type="button" disabled={actionBusy} className={BUTTON} onClick={() => openConfirmation({ kind: "payout", path: "finance/payouts/" + encodeURIComponent(payoutId) + "/processing", label: "startProcessing", body: {}, reasonRequired: false })}>Start processing</button>
+                )}
+                {selectedPayoutStatus === "PROCESSING" && (
+                  <>
+                    <button type="button" disabled={actionBusy || !canMarkPaidNow} className={BUTTON} onClick={() => openConfirmation({ kind: "payout", path: "finance/payouts/" + encodeURIComponent(payoutId) + "/paid", label: "markPaid", body: { payoutRef: payoutRefValue }, reasonRequired: false })}>Mark paid</button>
+                    <button type="button" disabled={actionBusy} className={DANGER} onClick={() => openConfirmation({ kind: "payout", path: "finance/payouts/" + encodeURIComponent(payoutId) + "/failed", label: "markFailed", body: { confirmNoTransfer: true }, reasonRequired: true })}>Mark failed</button>
+                  </>
+                )}
+                {selectedPayoutStatus === "PAID" && (
+                  <button type="button" disabled={actionBusy} className={BUTTON} onClick={() => openConfirmation({ kind: "payout", path: "finance/payouts/" + encodeURIComponent(payoutId) + "/reconcile", label: "reconcile", body: { statementRef: (form.statementRef ?? "").trim() }, reasonRequired: false })}>Reconcile</button>
+                )}
+              </div>
             )}
-            {(selectedPayoutStatus !== null && !isTerminalPayoutStatus(selectedPayoutStatus)) && (
-              <>
-                <input className={INPUT} value={form.payoutRef ?? ""} onChange={(e) => setFormValue("payoutRef", e.target.value)} placeholder="Payout reference" aria-label="Payout reference" />
-                <input className={INPUT} value={form.statementRef ?? ""} onChange={(e) => setFormValue("statementRef", e.target.value)} placeholder="Statement reference" aria-label="Statement reference" />
-                <input className={INPUT} value={form.financeReason ?? ""} onChange={(e) => setFormValue("financeReason", e.target.value)} placeholder="Failure reason" aria-label="Failure reason" />
-              </>
+            {selectedPayoutStatus === "PROCESSING" && !payoutReferenceIsValid(payoutRefValue) && (
+              <p className="mt-2 text-[11px] text-amber-300">Enter a UTR/reference before marking this payout paid.</p>
+            )}
+            {(selectedPayoutStatus === null || (isTerminalPayoutStatus(selectedPayoutStatus) && selectedPayoutStatus !== "PAID")) && (
+              <p className="mt-3 text-[11px] text-cream-500">No further payout mutation is available for this status.</p>
+            )}
+
+            <div className="mt-4 grid gap-3 lg:grid-cols-2">
+              <div className="rounded-xl border border-white/10 bg-black/20 p-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-cream-500">Previous payouts for rider</p>
+                {historyRows.length === 0 ? (
+                  <p className="mt-2 text-xs text-cream-500">No previous payout history was returned by the Rider backend for this rider.</p>
+                ) : (
+                  <div className="mt-2 space-y-1.5">
+                    {historyRows.filter((h) => text(h.id) !== payoutId).slice(0, 8).map((h, i) => (
+                      <div key={text(h.id ?? i)} className="rounded-lg bg-white/4 px-2.5 py-2 text-[11px] text-cream-300">
+                        <div className="flex items-center justify-between gap-2"><span className="font-semibold text-cream-100">{money(pickPaise(h, ["amountPaise", "requestedAmountPaise", "amount"]))}</span>{statusPill(normalizePayoutStatus(h.status) ?? h.status)}</div>
+                        <p className="mt-1 text-cream-500">{when(pickText(h, ["requestedAt", "createdAt"]))} {pickText(h, ["reference", "payoutReference", "utr"]) !== "-" ? "· Ref " + pickText(h, ["reference", "payoutReference", "utr"]) : ""}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <div className="rounded-xl border border-white/10 bg-black/20 p-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-cream-500">Approval / processing / payment history</p>
+                {payoutAudit.length === 0 ? (
+                  <p className="mt-2 text-xs text-cream-500">No payout audit rows were returned. The Rider backend should expose payout actions (who/when/why/reference) for full audit visibility.</p>
+                ) : (
+                  <div className="mt-2 space-y-1.5">
+                    {payoutAudit.slice(0, 10).map((a, i) => (
+                      <div key={text(a.id ?? i)} className="rounded-lg bg-white/4 px-2.5 py-2 text-[11px] text-cream-300">
+                        <p className="font-semibold text-cream-100">{text(a.action ?? a.eventType ?? a.type)}</p>
+                        <p className="text-cream-500">{pickText(a, ["actorName", "actorEmail", "actorId", "actorType"])} · {when(pickText(a, ["createdAt", "timestamp", "occurredAt"]))}</p>
+                        {pickText(a, ["reason", "message", "failureReason", "note"]) !== "-" ? <p className="mt-1 text-cream-400">Reason: {pickText(a, ["reason", "message", "failureReason", "note"])}</p> : null}
+                        {pickText(a, ["reference", "utr", "payoutReference", "transactionReference"]) !== "-" ? <p className="mt-1 text-cream-400">Ref: {pickText(a, ["reference", "utr", "payoutReference", "transactionReference"])}</p> : null}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {detailEntries.length > 0 && (
+              <div className="mt-3 rounded-xl border border-white/10 bg-black/20 p-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-cream-500">Payout record fields</p>
+                <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-[11px] sm:grid-cols-3">
+                  {detailEntries.map(([k, v]) => (
+                    <div key={k}><span className="text-cream-500">{k}: </span><span className="text-cream-200 break-all">{String(v)}</span></div>
+                  ))}
+                </div>
+              </div>
             )}
           </div>
         )}
+
         <p className="mt-4 text-[11px] font-semibold uppercase tracking-wider text-cream-500">Adjustments</p>
         <DataTable
           data={filteredAdjustments}
@@ -1207,32 +1344,10 @@ export default function RiderManagement() {
                 return (
                   <span className="flex gap-1.5">
                     {canPerformDocumentAction("approve", st) && (
-                      <button
-                        type="button"
-                        disabled={actionBusy}
-                        className={BUTTON}
-                        onClick={() => void runAction("Adjustment approved", () => mutate(`finance/adjustments/${encodeURIComponent(id)}/approve`, {}, "adjustment-approve"))}
-                      >
-                        Approve
-                      </button>
+                      <button type="button" disabled={actionBusy} className={BUTTON} onClick={() => void runAction("Adjustment approved", () => mutate("finance/adjustments/" + encodeURIComponent(id) + "/approve", {}, "adjustment-approve"))}>Approve</button>
                     )}
                     {canPerformDocumentAction("reject", st) && (
-                      <button
-                        type="button"
-                        disabled={actionBusy}
-                        className={DANGER}
-                        onClick={() =>
-                          openConfirmation({
-                            kind: "adjustment",
-                            path: `finance/adjustments/${encodeURIComponent(id)}/reject`,
-                            label: "reject",
-                            body: {},
-                            reasonRequired: true,
-                          })
-                        }
-                      >
-                        Reject
-                      </button>
+                      <button type="button" disabled={actionBusy} className={DANGER} onClick={() => openConfirmation({ kind: "adjustment", path: "finance/adjustments/" + encodeURIComponent(id) + "/reject", label: "reject", body: {}, reasonRequired: true })}>Reject</button>
                     )}
                   </span>
                 );
@@ -1247,19 +1362,7 @@ export default function RiderManagement() {
           <select className={INPUT} value={form.adjustmentKind ?? "ADJUSTMENT"} onChange={(e) => setFormValue("adjustmentKind", e.target.value)} aria-label="Adjustment kind">
             {["ADJUSTMENT", "BONUS", "REVERSAL"].map((k) => <option key={k}>{k}</option>)}
           </select>
-          <button
-            type="button"
-            disabled={actionBusy || !form.adjustmentRiderId || !form.adjustmentAmount || (form.adjustmentReason ?? "").trim().length < 5}
-            className={BUTTON}
-            onClick={() => void runAction("Adjustment created", () => mutate("finance/adjustments", {
-              riderId: form.adjustmentRiderId,
-              amountPaise: Number.parseInt(form.adjustmentAmount, 10),
-              reason: form.adjustmentReason.trim(),
-              kind: form.adjustmentKind ?? "ADJUSTMENT",
-            }, "adjustment-create"))}
-          >
-            Create adjustment
-          </button>
+          <button type="button" disabled={actionBusy || !form.adjustmentRiderId || !form.adjustmentAmount || (form.adjustmentReason ?? "").trim().length < 5} className={BUTTON} onClick={() => void runAction("Adjustment created", () => mutate("finance/adjustments", { riderId: form.adjustmentRiderId, amountPaise: Number.parseInt(form.adjustmentAmount, 10), reason: form.adjustmentReason.trim(), kind: form.adjustmentKind ?? "ADJUSTMENT" }, "adjustment-create"))}>Create adjustment</button>
         </div>
         <JsonDetails value={data} label="Finance payload" />
       </>
@@ -1462,9 +1565,36 @@ export default function RiderManagement() {
       <div className="relative z-10 bg-black/80 border border-white/10 rounded-2xl p-5 md:p-7 w-full max-w-md shadow-2xl">
         <h3 className="font-display text-base font-bold text-cream-50 mb-1">Confirm {confirm.label}</h3>
         <p className="text-[12px] text-cream-400 mb-4">
-          This will {confirm.label} the selected item. The change is recorded in the audit log and
-          the table refreshes after the action completes.
+          {confirm.label === "markFailed"
+            ? "Only continue after checking the bank/UPI account or provider status and confirming the transfer did not succeed. This releases the reserved payout amount."
+            : confirm.label === "markPaid"
+            ? "Mark paid only after the manual transfer succeeded. UTR/reference is required and will be recorded in audit/history."
+            : "This will " + confirm.label + " the selected item. The change is recorded in the audit log and the table refreshes after the action completes."}
         </p>
+        {confirm.label === "markPaid" && (
+          <div className="mb-4">
+            <label className="block text-[11px] uppercase tracking-wider text-cream-500 mb-1.5">UTR / reference (required)</label>
+            <input
+              value={form.payoutRef ?? ""}
+              onChange={(e) => setFormValue("payoutRef", e.target.value)}
+              className="w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-xs text-cream-50 focus:border-ember-400/60 focus:outline-none"
+              placeholder="Enter bank/UPI UTR/reference"
+              aria-label="UTR reference"
+            />
+          </div>
+        )}
+        {confirm.label === "reconcile" && (
+          <div className="mb-4">
+            <label className="block text-[11px] uppercase tracking-wider text-cream-500 mb-1.5">Statement reference (required)</label>
+            <input
+              value={form.statementRef ?? ""}
+              onChange={(e) => setFormValue("statementRef", e.target.value)}
+              className="w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-xs text-cream-50 focus:border-ember-400/60 focus:outline-none"
+              placeholder="Enter bank statement reference"
+              aria-label="Statement reference"
+            />
+          </div>
+        )}
         {confirm.reasonRequired && (
           <div className="mb-4">
             <label className="block text-[11px] uppercase tracking-wider text-cream-500 mb-1.5">Reason (required)</label>
@@ -1473,13 +1603,24 @@ export default function RiderManagement() {
               onChange={(e) => setFormValue("confirmationReason", e.target.value)}
               rows={3}
               className="w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-xs text-cream-50 focus:border-ember-400/60 focus:outline-none"
-              placeholder="Why are you rejecting this?"
+              placeholder={confirm.label === "markFailed" ? "Confirm why the transfer failed..." : "Why are you rejecting this?"}
               aria-label="Rejection reason"
             />
-            {error && <p className="mt-1.5 text-xs text-chili-300">{error}</p>}
           </div>
         )}
-        {!confirm.reasonRequired && error && <p className="mb-4 text-xs text-chili-300">{error}</p>}
+        {confirm.label === "markFailed" && (
+          <label className="mb-4 flex items-start gap-2 text-xs text-cream-300">
+            <input
+              type="checkbox"
+              checked={noTransferConfirmed}
+              onChange={(e) => setNoTransferConfirmed(e.target.checked)}
+              className="mt-0.5"
+              aria-label="Confirm no transfer occurred"
+            />
+            <span>I confirm that no bank/UPI transfer was sent for this payout.</span>
+          </label>
+        )}
+        {error && <p className="mb-4 text-xs text-chili-300">{error}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" onClick={closeConfirmation} disabled={actionBusy} className={BUTTON}>
             Cancel
@@ -1487,8 +1628,8 @@ export default function RiderManagement() {
           <button
             type="button"
             onClick={() => void runConfirmation()}
-            disabled={actionBusy || (confirm.reasonRequired && !form.confirmationReason?.trim())}
-            className={cn(DANGER, confirm.reasonRequired && "bg-chili-900/40")}
+            disabled={actionBusy || (confirm.reasonRequired && !confirmationReasonIsValid(form.confirmationReason)) || (confirm.label === "markPaid" && !payoutReferenceIsValid(form.payoutRef)) || (confirm.label === "reconcile" && !(form.statementRef ?? "").trim()) || (confirm.label === "markFailed" && !noTransferConfirmed)}
+            className={cn(DANGER, (confirm.reasonRequired || confirm.label === "markFailed") && "bg-chili-900/40")}
           >
             {actionBusy ? <RefreshCw className="size-3.5 animate-spin" /> : "Confirm"}
           </button>

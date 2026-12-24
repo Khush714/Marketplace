@@ -2184,7 +2184,12 @@ export const marketplacePayoutEvents = pgTable("marketplace_payout_events", {
   eventTimestamp: timestamp("event_timestamp", { withTimezone: true }).notNull().defaultNow(),
   idempotencyKey: text("idempotency_key"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-}, (t) => [index("marketplace_payout_events_payout_idx").on(t.payoutId, t.eventTimestamp)]);
+}, (t) => [
+  index("marketplace_payout_events_payout_idx").on(t.payoutId, t.eventTimestamp),
+  uniqueIndex("marketplace_payout_events_idempotency_unique")
+    .on(t.idempotencyKey)
+    .where(sql`${t.idempotencyKey} IS NOT NULL`),
+]);
 
 /** Append-only settlement event history. */
 export const settlementEvents = pgTable("settlement_events", {

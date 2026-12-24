@@ -90,9 +90,9 @@ server wiring lives beside them (`restaurant-session.ts` ↔
 
 ## 3. Authentication and authorisation
 
-There is no single auth system; there are **six credential families**, each with
-its own module and lifetime. They share the same primitives (`owner-key.ts` for
-hashing/token minting, `lib/security/security-events.ts` for logging).
+There is no single auth system; each credential family has its own module and
+lifetime. They share the same primitives (`owner-key.ts` for hashing/token
+minting, `lib/security/security-events.ts` for logging).
 
 | Family | Credential | Module | Lifetime / revocation |
 |---|---|---|---|
@@ -103,6 +103,7 @@ hashing/token minting, `lib/security/security-events.ts` for logging).
 | **Customer (anonymous)** | `crave_customer_session` HttpOnly cookie | `lib/customer-session.ts`, `lib/customer-session-core.ts` | 90 days, renew-on-attach; `order_codes` bound list; revocable |
 | **Order access** | `x-order-token` HMAC (and, once fully wired, customer session) | `lib/order-token.ts`, `lib/order-authorized.ts`, `lib/order-tracking.ts` | Token lives as long as the order |
 | **Ops / admin** | `x-ops-token` | `lib/ops-auth.ts`, `lib/security/admin-auth.ts` | Fail-closed in production when unset |
+| **Rider admin (Ops console)** | `crave_rider_admin_session` HttpOnly cookie + `crave_rider_admin_csrf` token | `lib/rider-admin-session.ts`, `lib/rider-admin-session-core.ts` | 12 h; `revokedAt`; CSRF + idempotency key on writes; verified against Rider on every proxy call |
 | **Cron** | `CRON_SECRET` and/or `x-ops-token`; `x-vercel-cron` accepted only on Vercel | `lib/cron-auth.ts`, `lib/cron-auth-core.ts` | Fail-closed; 503 when unconfigured |
 | **Payment provider** | HMAC signature over raw body | `app/api/integrations/payments/webhook/route.ts`, `lib/webhook-crypto.ts`, `integrations/payments/provider-session.ts` | Per-event |
 | **POS webhooks** | HMAC over raw body + timestamp skew, sealed secret | `lib/webhook-crypto.ts` | Per-event |
@@ -115,7 +116,8 @@ guards:
   per-route abuse budget (`lib/abuse.ts`, policy in `lib/abuse-core.ts`).
 - `readJsonBody` / `readRawBodyCapped` — capped body parsing (`lib/abuse.ts`).
 - `requirePartnerSession(req, { mutating })`, `authoriseMenu(req, mutating)`.
-- `requireIntegrationAuth`, `requireOpsToken`, `requireAdmin`, `requireCronAuth`.
+- `requireIntegrationAuth`, `requireOpsToken`, `requireAdmin`, `requireCronAuth`,
+  `requireRiderAdminSession` (with Rider-side re-verification on every proxy call).
 
 ### 3.1 Restaurant (partner) sessions
 The owner key used to *be* the session: replayed on every request, unexpiring,
@@ -163,6 +165,33 @@ production, emits `admin_login` security events, and never logs the presented
 value. `requireCronAuth` reuses the ops token or `CRON_SECRET`, ignores a
 spoofed `x-vercel-cron` off-platform, and returns a distinct 503 when no secret is
 configured.
+
+### 3.5 Rider admin bridge
+
+Rider management lives inside `/ops` but stays a **separate credential family**:
+the owner key never authenticates a Rider, and Rider passwords never reach
+Marketplace. `POST /api/ops/rider-admin/login` forwards credentials over a signed
+service-to-service call to Rider `POST /api/admin-integration/auth/verify`. Rider
+verifies an active `SUPER_ADMIN` and returns only `{ adminId, email, name, role }`.
+Marketplace mints a 12-hour `rider_admin_sessions` row holding only token/CSRF
+hashes; the browser gets an HttpOnly session cookie and a readable CSRF cookie.
+
+Every panel action goes through `/api/ops/rider-admin/proxy/[...path]`, which
+requires the session plus a CSRF header and an `Idempotency-Key` for writes. The
+proxy signs each upstream request with `MARKETPLACE_ADMIN_INTEGRATION_SECRET`
+over `timestamp.method.path.adminId.nonce.bodyHash`. The `adminId` comes from the
+session row; a browser-supplied id is ignored. Rider re-verifies that the admin
+is active and a `SUPER_ADMIN` on **every** request and records each nonce once so
+a captured request cannot be replayed. Rider reuses its own admin router, so
+business rules, RBAC, financial controls and audit rows stay in the Rider
+backend.
+
+Deployment requires `RIDER_ADMIN_API_URL` and the shared
+`MARKETPLACE_ADMIN_INTEGRATION_SECRET` on both services (plus the additive
+`20261221_rider_admin_sessions.sql` and Rider
+`20261221_admin_integration_auth.sql` migrations). Both fail closed when unset.
+Document bytes are proxied through the same authenticated path with
+`Cache-Control: private, no-store`; no public document URL is minted.
 
 ## 4. Request lifecycle for a checkout (worked example)
 

@@ -34,13 +34,14 @@ const TRANSITIONS: Record<MerchantOrderStatus, readonly MerchantOrderStatus[]> =
 
 type MerchantOrderFactRow = Pick<
   typeof orders.$inferSelect,
-  "merchantStatus" | "merchantFulfilment" | "deliveryBookingReference" | "deliveryRecordedAt" | "deliveryPickupConfirmedAt" | "deliveryDeliveredAt" | "riderManaged"
+  "merchantStatus" | "merchantFulfilment" | "paymentMethod" | "deliveryBookingReference" | "deliveryRecordedAt" | "deliveryPickupConfirmedAt" | "deliveryDeliveredAt" | "riderManaged"
 >;
 
 function merchantOrderContext(row: MerchantOrderFactRow): MerchantOrderActionContext {
   return {
     status: row.merchantStatus as MerchantOrderStatus,
     fulfilment: row.merchantFulfilment === "pickup" ? "pickup" : "delivery",
+    paymentMethod: row.paymentMethod,
     deliveryBookingReference: row.deliveryBookingReference,
     deliveryRecordedAt: row.deliveryRecordedAt,
     deliveryPickupConfirmedAt: row.deliveryPickupConfirmedAt,
@@ -565,6 +566,7 @@ export async function applyMerchantOrderAction(input: {
     status: context.status, fulfilment: context.fulfilment,
   });
   if (!resolved) return { ok: false, reason: "INVALID_TRANSITION" };
+  if (resolved.action === "CONFIRM_DELIVERY" && current.paymentMethod?.toLowerCase() === "cod") return { ok: false, reason: "INVALID_TRANSITION" };
   const invalid = validateMerchantOrderAction({
     context, expectedStatus, action: input.action, nextStatus: input.nextStatus,
     prepMinutes, reason, reference,

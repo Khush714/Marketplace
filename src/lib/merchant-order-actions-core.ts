@@ -34,6 +34,7 @@ export type MerchantDeliveryFacts = {
 export type MerchantOrderActionContext = MerchantDeliveryFacts & {
   status: MerchantOrderStatus;
   fulfilment: MerchantFulfilment;
+  paymentMethod?: string | null;
   /**
    * True when Savour Rider owns pickup and completion. The Merchant App then
    * only controls accept/reject, prepare and ready; the final two stages arrive
@@ -224,7 +225,9 @@ export function merchantAllowedActions(context: MerchantOrderActionContext): Mer
     case "OUT_FOR_DELIVERY":
       if (context.fulfilment !== "delivery") return ["CANCEL"];
       // Delivery completion belongs to the rider when it owns the task.
-      return context.riderManaged ? ["CANCEL"] : ["CONFIRM_DELIVERY", "CANCEL"];
+      return context.riderManaged || context.paymentMethod?.toLowerCase() === "cod"
+        ? ["CANCEL"]
+        : ["CONFIRM_DELIVERY", "CANCEL"];
     case "COMPLETED":
     case "REJECTED":
     case "CANCELLED":

@@ -85,6 +85,10 @@ test("allowedActions and delivery DTO reflect only recorded facts", () => {
   assert.equal(merchantDeliveryState(context({ fulfilment: "pickup" })), "NOT_APPLICABLE");
 });
 
+test("COD delivery hides manual completion", () => {
+  assert.deepEqual(merchantAllowedActions(context({ status: "OUT_FOR_DELIVERY", paymentMethod: "cod" })), ["CANCEL"]);
+});
+
 test("paired DTO never publishes a rider assignment or live location claims", () => {
   const dto = merchantOrderActionDto(context({ deliveryPickupConfirmedAt: "2026-11-26T10:05:00.000Z" }));
   assert.equal(dto.riderManaged, false, "a Merchant-managed order is not rider-owned");
@@ -127,6 +131,8 @@ test("rider-managed marker is stored, exposed and applied by rider events", () =
   assert.match(route, /markMerchantOrderRiderManaged/);
   const events = readSource("src/app/api/integrations/rider/events/route.ts");
   assert.match(events, /riderManaged: true/);
+  assert.match(events, /COMPLETED"\]\.includes\(current\.merchantStatus\)/, "late signed pickup events must be accepted without regressing completed orders");
+  assert.match(events, /if \(codCollectionReview\) return markReview\(codCollectionReview, current\.id\)/, "unverified COD completion must not complete the order");
   assert.match(events, /creditLoyaltyCompletion\(tx, current\)/, "rider completion keeps loyalty earn");
   assert.match(events, /settleReferralForOrder\(tx, current\.id, "COMPLETED"\)/, "rider completion settles referrals once");
 });

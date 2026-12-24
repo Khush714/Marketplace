@@ -2,6 +2,7 @@ import "server-only";
 
 import { and, eq, gte, lt, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
+import { isBankUtr } from "@/lib/payout-core";
 import {
   payoutReconciliation,
   marketplacePayoutInstructions,
@@ -46,9 +47,9 @@ export type ReconcileAllResult = {
 /**
  * Reconcile a single batch against provider confirmation.
  *
- * If a payout instruction exists with status "paid" and a bank_utr, the
- * actual amount is the instruction's amount (provider-confirmed). If no
- * instruction or not paid, status is "open".
+ * If a payout instruction exists with status "paid" and a valid bank_utr, the
+ * actual amount is the instruction's amount (provider-confirmed). Without a
+ * bank UTR, or with no instruction / not paid, status remains "open".
  *
  * Idempotent: re-running creates a new reconciliation row only when status
  * changes; open reconciliations are replaced by matched/exception.
@@ -82,13 +83,19 @@ export async function reconcileBatch(input: {
 
   if (instruction && instruction.status === "paid") {
     actualAmountPaise = instruction.amountPaise;
-    const variance = actualAmountPaise - expectedAmountPaise;
-    if (variance === 0) {
-      status = "matched";
+    if (!isBankUtr(instruction.bankUtr)) {
+      status = "open";
+      exceptionKind = "missing_utr";
+      exceptionDetail = "Provider confirmed payment but no bank UTR is recorded.";
     } else {
-      status = "exception";
-      exceptionKind = variance > 0 ? "over_payment" : "under_payment";
-      exceptionDetail = `Provider confirmed ${actualAmountPaise} paise but batch expected ${expectedAmountPaise} paise (variance ${variance} paise).`;
+      const variance = actualAmountPaise - expectedAmountPaise;
+      if (variance === 0) {
+        status = "matched";
+      } else {
+        status = "exception";
+        exceptionKind = variance > 0 ? "over_payment" : "under_payment";
+        exceptionDetail = `Provider confirmed ${actualAmountPaise} paise but batch expected ${expectedAmountPaise} paise (variance ${variance} paise).`;
+      }
     }
   } else if (instruction && instruction.status === "failed") {
     actualAmountPaise = 0;

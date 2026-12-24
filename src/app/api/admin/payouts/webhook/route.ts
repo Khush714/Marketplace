@@ -83,18 +83,11 @@ export async function POST(req: NextRequest) {
       newStatus,
       source: "razorpay_webhook",
       providerReference: providerPayoutId,
+      bankUtr: utr,
       actor: "system",
       reason: failureReason ? `Razorpay webhook: ${failureReason}` : `Razorpay webhook: ${eventType}`,
       idempotencyKey,
     });
-
-    // If UTR is present and status is paid, ensure it's recorded.
-    if (newStatus === "paid" && utr) {
-      await db
-        .update(marketplacePayoutInstructions)
-        .set({ bankUtr: utr })
-        .where(eq(marketplacePayoutInstructions.id, instruction.id));
-    }
 
     return NextResponse.json({ ok: true, received: true }, { status: 200 });
   } catch (error) {

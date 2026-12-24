@@ -3,8 +3,8 @@
 -- see a band around the typical cost (e.g. ₹300–400 per person) instead of a
 -- single odd-looking number (e.g. ₹219 or ₹489).
 ALTER TABLE restaurants
-  ADD COLUMN cost_per_person_low_cents integer,
-  ADD COLUMN cost_per_person_high_cents integer;
+  ADD COLUMN IF NOT EXISTS cost_per_person_low_cents integer,
+  ADD COLUMN IF NOT EXISTS cost_per_person_high_cents integer;
 
 -- Backfill from menu prices: low/high are ±15% around the average item price,
 -- each rounded to the nearest 50 rupees (5000 paise) for a clean band
@@ -27,4 +27,4 @@ WHERE r.id = sub.restaurant_id;
 
 -- Drop the old single-value column; the range replaces it.
 ALTER TABLE restaurants
-  DROP COLUMN average_cost_for_one_cents;
+  DROP COLUMN IF EXISTS average_cost_for_one_cents;

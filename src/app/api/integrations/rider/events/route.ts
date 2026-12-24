@@ -139,14 +139,14 @@ export async function POST(req: NextRequest) {
     }
 
     if (deliveryStatus === "PICKED_UP") {
-      if (!["READY", "OUT_FOR_DELIVERY"].includes(current.merchantStatus)) {
+      if (!["READY", "OUT_FOR_DELIVERY", "COMPLETED"].includes(current.merchantStatus)) {
         return markReview("INVALID_PICKUP_ORDER_STATUS", current.id);
       }
 
       const [updated] = await tx.update(orders).set({
-        merchantStatus: "OUT_FOR_DELIVERY",
-        merchantStatusUpdatedAt: now,
-        integrationStatus: "OUT_FOR_DELIVERY",
+        merchantStatus: current.merchantStatus === "COMPLETED" ? "COMPLETED" : "OUT_FOR_DELIVERY",
+        merchantStatusUpdatedAt: current.merchantStatus === "COMPLETED" ? current.merchantStatusUpdatedAt : now,
+        integrationStatus: current.merchantStatus === "COMPLETED" ? current.integrationStatus : "OUT_FOR_DELIVERY",
         deliveryPickupConfirmedAt: current.deliveryPickupConfirmedAt ?? now,
         riderManaged: true,
         riderManagedAt: current.riderManagedAt ?? now,
@@ -161,7 +161,7 @@ export async function POST(req: NextRequest) {
         processedAt: now,
       }).where(eq(deliveryNetworkEvents.id, eventRowId));
 
-      if (updated && current.merchantStatus !== "OUT_FOR_DELIVERY") {
+      if (updated && current.merchantStatus !== "OUT_FOR_DELIVERY" && current.merchantStatus !== "COMPLETED") {
         notifyOrderId = current.id;
         notifyStatus = "OUT_FOR_DELIVERY";
       }
@@ -253,12 +253,14 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    if (codCollectionReview) return markReview(codCollectionReview, current.id);
+
     const alreadyCompleted = current.merchantStatus === "COMPLETED";
     const [updated] = await tx.update(orders).set({
       merchantStatus: "COMPLETED",
       merchantStatusUpdatedAt: alreadyCompleted ? current.merchantStatusUpdatedAt : now,
       integrationStatus: "COMPLETED",
-      deliveryDeliveredAt: current.deliveryDeliveredAt ?? now,
+      deliveryDeliveredAt: current.deliveryDeliveredAt ?? occurredAt,
       riderManaged: true,
       riderManagedAt: current.riderManagedAt ?? now,
       riderDeliveryTaskId: current.riderDeliveryTaskId ?? taskId,

@@ -264,7 +264,8 @@ export async function confirmCodCashHandover(input: {
       throw new CodHandoverError("COD settlement blocked: discount funding is not recorded; manual review is required.", 409);
     }
 
-    const grossPaise = order.subtotalCents * 100;
+    // subtotal_cents is already integer paise; scaling by 100 would overpay 100x.
+    const grossPaise = order.subtotalCents;
     const components = buildSettlementComponents({
       grossPaise,
       restaurantFundedDiscountPaise: 0,
