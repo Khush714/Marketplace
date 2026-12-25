@@ -2461,3 +2461,155 @@ export const riderLocationPings = pgTable("rider_location_pings", {
 ]);
 
 export type RiderLocationPingRow = typeof riderLocationPings.$inferSelect;
+
+/**
+ * Independent merchant-initiated payout requests. Balances still come exclusively
+ * from `settlement_ledger_entries`; this table only records the request state.
+ */
+export const merchantPayoutRequests = pgTable(
+  "merchant_payout_requests",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    restaurantId: integer("restaurant_id").notNull().references(() => restaurants.id, { onDelete: "restrict" }),
+    reference: text("reference").notNull().unique(),
+    amountPaise: integer("amount_paise").notNull(),
+    currency: text("currency").notNull().default("INR"),
+    status: text("status").notNull().default("PENDING"),
+    idempotencyKey: text("idempotency_key").notNull(),
+    requestedBy: text("requested_by").notNull(),
+    reason: text("reason"),
+    bankUtr: text("bank_utr"),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    rejectedAt: timestamp("rejected_at", { withTimezone: true }),
+    processingAt: timestamp("processing_at", { withTimezone: true }),
+    paidAt: timestamp("paid_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("merchant_payout_requests_restaurant_idem_unique").on(t.restaurantId, t.idempotencyKey),
+    index("merchant_payout_requests_restaurant_created_idx").on(t.restaurantId, t.createdAt),
+    index("merchant_payout_requests_status_idx").on(t.status),
+  ],
+);
+
+/** Append-only lifecycle history for merchant-initiated payout requests. */
+export const merchantPayoutRequestEvents = pgTable(
+  "merchant_payout_request_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    restaurantId: integer("restaurant_id").notNull().references(() => restaurants.id, { onDelete: "restrict" }),
+    requestId: uuid("request_id").notNull().references(() => merchantPayoutRequests.id, { onDelete: "restrict" }),
+    eventType: text("event_type").notNull(),
+    previousStatus: text("previous_status"),
+    status: text("status").notNull(),
+    detail: jsonb("detail").$type<Record<string, unknown>>().notNull().default({}),
+    actor: text("actor").notNull(),
+    reason: text("reason"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("merchant_payout_request_events_request_type_unique").on(t.requestId, t.eventType),
+    index("merchant_payout_request_events_restaurant_created_idx").on(t.restaurantId, t.createdAt),
+  ],
+);
+
+export type MerchantPayoutRequestRow = typeof merchantPayoutRequests.$inferSelect;
+export type MerchantPayoutRequestEventRow = typeof merchantPayoutRequestEvents.$inferSelect;
+
+/**
+ * Durable continuation state for the captured-payment settlement drain. One
+ * row per `(restaurant_id, lane)`; `cursor_captured_at` + `cursor_payment_id`
+ * is the last examined `(captured_at, id)` in `marketplace_payments` order.
+ * `lease_owner`/`lease_until` serialize overlapping cron invocations.
+ */
+export const settlementRecordDrainCursors = pgTable(
+  "settlement_record_drain_cursors",
+  {
+    id: serial("id").primaryKey(),
+    restaurantId: integer("restaurant_id")
+      .notNull()
+      .references(() => restaurants.id, { onDelete: "cascade" }),
+    lane: text("lane").notNull(),
+    windowFrom: timestamp("window_from", { withTimezone: true }).notNull(),
+    windowTo: timestamp("window_to", { withTimezone: true }).notNull(),
+    cursorCapturedAt: timestamp("cursor_captured_at", { withTimezone: true }),
+    cursorPaymentId: integer("cursor_payment_id"),
+    pageNumber: integer("page_number").notNull().default(0),
+    processedCount: integer("processed_count").notNull().default(0),
+    leaseOwner: text("lease_owner"),
+    leaseUntil: timestamp("lease_until", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("settlement_record_drain_cursors_lane_unique").on(t.restaurantId, t.lane),
+    index("settlement_record_drain_cursors_lease_idx").on(t.lane, t.leaseUntil),
+  ],
+);
+
+/**
+ * Durable retry queue for business-blocked captured payments (e.g. missing
+ * signed agreement evidence, refund or discount). A blocked payment stays here
+ * until a later run resolves it, so pagination never permanently skips it.
+ */
+export const settlementRecordDrainBlocked = pgTable(
+  "settlement_record_drain_blocked",
+  {
+    id: serial("id").primaryKey(),
+    lane: text("lane").notNull(),
+    restaurantId: integer("restaurant_id")
+      .notNull()
+      .references(() => restaurants.id, { onDelete: "cascade" }),
+    paymentId: integer("payment_id")
+      .notNull()
+      .references(() => marketplacePayments.id, { onDelete: "cascade" }),
+    reason: text("reason").notNull(),
+    attempts: integer("attempts").notNull().default(1),
+    lastCheckedAt: timestamp("last_checked_at", { withTimezone: true }).notNull().defaultNow(),
+    retryAfter: timestamp("retry_after", { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("settlement_record_drain_blocked_payment_unique").on(t.lane, t.paymentId),
+    index("settlement_record_drain_blocked_due_idx").on(t.lane, t.restaurantId, t.retryAfter),
+  ],
+);
+
+export type SettlementRecordDrainCursorRow = typeof settlementRecordDrainCursors.$inferSelect;
+export type SettlementRecordDrainBlockedRow = typeof settlementRecordDrainBlocked.$inferSelect;
+
+/**
+ * Durable global discovery checkpoint for the captured-payment settlement
+ * drain. One row per processing lane (mode + window); persists restaurant
+ * discovery state across independent cron invocations so a second invocation
+ * resumes from persisted state even when no continuation token is supplied.
+ * `lease_owner`/`lease_until` serialize overlapping workers; owner-checked
+ * compare-and-set updates prevent a stale worker from overwriting a newer
+ * worker's checkpoint.
+ */
+export const settlementRecordDiscoveryCheckpoints = pgTable(
+  "settlement_record_discovery_checkpoints",
+  {
+    id: serial("id").primaryKey(),
+    lane: text("lane").notNull().unique(),
+    mode: text("mode").notNull(),
+    windowFrom: timestamp("window_from", { withTimezone: true }).notNull(),
+    windowTo: timestamp("window_to", { withTimezone: true }).notNull(),
+    lastRestaurantId: integer("last_restaurant_id").notNull().default(0),
+    discoveryHasMore: boolean("discovery_has_more").notNull().default(true),
+    pendingRestaurants: jsonb("pending_restaurants").notNull().default("[]"),
+    retryRestaurantIds: jsonb("retry_restaurant_ids").notNull().default("[]"),
+    leaseOwner: text("lease_owner"),
+    leaseUntil: timestamp("lease_until", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("settlement_record_discovery_checkpoints_lease_idx").on(t.lane, t.leaseUntil),
+  ],
+);
+
+export type SettlementRecordDiscoveryCheckpointRow =
+  typeof settlementRecordDiscoveryCheckpoints.$inferSelect;

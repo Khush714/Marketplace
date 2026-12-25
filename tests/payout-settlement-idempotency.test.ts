@@ -243,3 +243,93 @@ test("payout-settings GET reflects active settlement schedule, POST returns 409"
   assert.doesNotMatch(settings, /savePayoutSettings\(/);
   assert.doesNotMatch(settings, /getPayoutSettings\(/);
 });
+
+const readBatchGenerator = () => {
+  const source = read("src/db/settlement-batches.ts").replace(/\r\n/g, "\n");
+  const start = source.indexOf("export async function generateBatchForRestaurant(");
+  const end = source.indexOf("\nfunction isBatchIdempotencyConflict(", start);
+  assert.ok(start >= 0 && end > start, "generateBatchForRestaurant body found");
+  return { source, body: source.slice(start, end) };
+};
+
+test("scheduled batch generation locks the restaurant FOR UPDATE before loading eligible settlements", () => {
+  const { source, body } = readBatchGenerator();
+  assert.match(source, /type DbTx = Parameters<Parameters<typeof db\.transaction>\[0\]>\[0\];/);
+  assert.match(body, /return db\.transaction\(async \(tx\): Promise<BatchGenerationResult> => \{/);
+  assert.match(body, /const \[lockedRestaurant\] = await tx\s*\.select\(\{ id: restaurants\.id \}\)\s*\.from\(restaurants\)\s*\.where\(eq\(restaurants\.id, input\.restaurantId\)\)\s*\.limit\(1\)\s*\.for\("update"\);/);
+  assert.match(body, /if \(!lockedRestaurant\) \{\s*throw new Error\(`Restaurant \$\{input\.restaurantId\} not found\.`\);/);
+  assert.ok(body.indexOf(".for(\"update\")") < body.indexOf("loadUnallocatedSettlementRecords("));
+});
+
+test("unallocated settlement loader uses the supplied transaction for both queries", () => {
+  const { source } = readBatchGenerator();
+  const start = source.indexOf("async function loadUnallocatedSettlementRecords(");
+  const end = source.indexOf("\n/** List batch summaries", start);
+  assert.ok(start >= 0 && end > start, "loadUnallocatedSettlementRecords body found");
+  const loader = source.slice(start, end);
+
+  assert.match(loader, /async function loadUnallocatedSettlementRecords\(tx: DbTx, restaurantId: number\)/);
+  assert.match(loader, /const allocatedSubquery = tx\s*\.select\(/);
+  assert.match(loader, /await tx\s*\.select\(\)/);
+  assert.doesNotMatch(loader, /\bdb\.(select|insert|update)\(/);
+  assert.match(source, /loadUnallocatedSettlementRecords\(tx, input\.restaurantId\)/);
+});
+
+test("Available is derived from ledger credits minus debits inside the batch transaction", () => {
+  const { body } = readBatchGenerator();
+  assert.match(body, /const \[\{ credits \}\] = await tx\s*\.select\(\{ credits: sql<[^>]+>`coalesce\(sum\(\$\{settlementLedgerEntries\.amountPaise\}\), 0\)::[a-z]+` \}\)\s*\.from\(settlementLedgerEntries\)\s*\.where\(and\(\s*eq\(settlementLedgerEntries\.restaurantId, input\.restaurantId\),\s*eq\(settlementLedgerEntries\.creditAccount, "available"\),\s*\)\);/);
+  assert.match(body, /const \[\{ debits \}\] = await tx\s*\.select\(\{ debits: sql<[^>]+>`coalesce\(sum\(\$\{settlementLedgerEntries\.amountPaise\}\), 0\)::[a-z]+` \}\)\s*\.from\(settlementLedgerEntries\)\s*\.where\(and\(\s*eq\(settlementLedgerEntries\.restaurantId, input\.restaurantId\),\s*eq\(settlementLedgerEntries\.debitAccount, "available"\),\s*\)\);/);
+  assert.match(body, /BigInt\(credits \?\? "0"\) - BigInt\(debits \?\? "0"\)/);
+  assert.match(body, /availablePaiseBigInt > BigInt\(Number\.MAX_SAFE_INTEGER\)/);
+  assert.match(body, /Number\.isSafeInteger\(preview\.totals\.netPaise\)/);
+  assert.match(body, /availablePaiseBigInt < BigInt\(preview\.totals\.netPaise\)/);
+  const availableSection = body.slice(body.indexOf("// Authoritative Available balance"), body.indexOf("// Create the batch record."));
+  assert.doesNotMatch(availableSection, /\bdb\.(select|insert|update)\(/);
+});
+
+test("insufficient or negative Available prevents batch insertion and ledger reservation", () => {
+  const { body } = readBatchGenerator();
+  assert.match(body, /availablePaiseBigInt < BigInt\(0\)/);
+  assert.match(body, /availablePaiseBigInt > BigInt\(Number\.MAX_SAFE_INTEGER\)/);
+  assert.match(body, /if \(availablePaiseBigInt < BigInt\(preview\.totals\.netPaise\)\) \{\s*throw new Error\(/);
+  assert.match(body, /Insufficient available balance for restaurant/);
+
+  const availableCheck = body.indexOf("availablePaiseBigInt < BigInt(preview.totals.netPaise)");
+  const batchInsert = body.indexOf("tx\n      .insert(merchantPayoutBatches)");
+  const reserveInsert = body.indexOf("tx.insert(settlementLedgerEntries)");
+  assert.ok(availableCheck > 0 && batchInsert > availableCheck && reserveInsert > availableCheck);
+  assert.match(body, /if \(!isBatchIdempotencyConflict\(error\)\) throw error;/);
+});
+
+test("dryRun exits before any batch, line, ledger, audit, or event writes", () => {
+  const { body } = readBatchGenerator();
+  const dryRunReturn = body.indexOf("if (dryRun) {");
+  assert.ok(dryRunReturn > 0);
+  assert.match(body, /reference: `pb_dryrun_\$\{schedule\.id\}`/);
+
+  const writes = [
+    "tx\n      .insert(merchantPayoutBatches)",
+    "tx\n      .insert(merchantPayoutBatchLines)",
+    "tx.insert(settlementLedgerEntries)",
+    "tx.insert(financialAuditEvents)",
+    "tx.insert(merchantPayoutEvents)",
+  ];
+  for (const write of writes) {
+    const at = body.indexOf(write);
+    assert.ok(at > dryRunReturn, `write after dryRun exit: ${write}`);
+  }
+});
+
+test("existing-batch idempotency and conflict recovery are preserved", () => {
+  const { source, body } = readBatchGenerator();
+  assert.match(body, /eq\(merchantPayoutBatches\.idempotencyKey, idempotencyKey\)/);
+  assert.match(body, /const existingLines = await getBatchLines\(existingBatch\.id\);/);
+  assert.match(body, /isBatchIdempotencyConflict/);
+  assert.match(source, /merchant_payout_batches_restaurant_idem_idx/);
+  assert.match(body, /if \(existingBatch\) \{/);
+  assert.match(body, /if \(!existingBatch\) throw error;/);
+  assert.match(body, /let conflictExclusions: BatchGenerationResult\["exclusions"\] = \[\]/);
+  assert.match(body, /conflictExclusions = preview\.exclusions/);
+  assert.match(body, /exclusions: conflictExclusions/);
+  assert.match(body, /exclusions: \[\]/);
+});

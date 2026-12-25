@@ -39,12 +39,13 @@
  * executes no migration SQL, so it converts an unmanaged schema into a tracked
  * one without touching the schema.
  *
- * Requires MIGRATIONS_DATABASE_URL (falls back to DATABASE_URL): migrations are
- * DDL, so they need the owner credential — the restricted `marketplace_app`
- * role the app runs as (Phase 10, 10.1) deliberately cannot run them. Refuses
- * to run against a database whose name does not
- * look like a real one unless --allow-any-database is passed, so a stray
- * DATABASE_URL cannot wipe a dev database by accident.
+ * Requires MIGRATIONS_DATABASE_URL: migrations are
+ * DDL, so they need the owner credential. Default execution restricts
+ * connections to localhost/127.0.0.1 and databases ending in _test. Use
+ * --allow-any-database to explicitly authorize remote or non-test databases.
+ * Refuses to run against a database whose name does not end with _test unless
+ * --allow-any-database is passed, so a stray MIGRATIONS_DATABASE_URL cannot
+ * wipe a dev or production database by accident.
  */
 
 import { createHash } from "node:crypto";
@@ -114,21 +115,24 @@ function checksumDrift(name, recorded, current) {
 }
 
 async function main() {
-  const url = process.env.MIGRATIONS_DATABASE_URL ?? process.env.DATABASE_URL;
-  if (!url) fail("MIGRATIONS_DATABASE_URL (or DATABASE_URL) is not set");
+  const url = process.env.MIGRATIONS_DATABASE_URL;
+  if (!url) fail("MIGRATIONS_DATABASE_URL is required");
 
   let dbName;
   try {
-    dbName = decodeURIComponent(new URL(url).pathname.replace(/^\//, ""));
+    const parsed = new URL(url);
+    const hostname = parsed.hostname;
+    dbName = parsed.pathname.replace(/^\//, "");
+    if (!allowAnyDatabase) {
+      if (hostname !== "localhost" && hostname !== "127.0.0.1") {
+        fail("Database URL host must be localhost or 127.0.0.1 (use --allow-any-database to override)");
+      }
+      if (!dbName.endsWith("_test")) {
+        fail("Database name must end with _test (use --allow-any-database to override)");
+      }
+    }
   } catch {
-    fail(`DATABASE_URL is not a valid URL: ${url}`);
-  }
-  if (!dbName) fail("DATABASE_URL has no database name");
-  if (!allowAnyDatabase && !/test|dev|postgres/i.test(dbName)) {
-    fail(
-      `refusing to migrate database "${dbName}" — its name does not look like a ` +
-        `dev/test database. Pass --allow-any-database if this is intended.`,
-    );
+    fail("Database URL is not valid");
   }
 
   const migrations = loadMigrations();
@@ -148,6 +152,34 @@ async function main() {
   await client.connect();
 
   try {
+    if (statusOnly || dryRun) {
+      let applied;
+      try {
+        const { rows } = await client.query(
+          "SELECT name, checksum FROM schema_migrations"
+        );
+        applied = new Map(rows.map((r) => [r.name, r.checksum]));
+      } catch {
+        applied = new Map();
+      }
+
+      const pending = [];
+      for (const m of migrations) {
+        if (!applied.has(m.name)) {
+          pending.push(m);
+        }
+      }
+
+      console.log(
+        `[db-migrate] database=${dbName} applied=${applied.size} pending=${pending.length}`
+      );
+      for (const m of pending) console.log(`  PENDING  ${m.name}`);
+      console.log(
+        dryRun ? "[db-migrate] dry run: nothing applied" : "[db-migrate] status only"
+      );
+      return;
+    }
+
     await ensureLedger(client);
     const applied = await appliedMap(client);
 
@@ -176,12 +208,6 @@ async function main() {
     }
 
     console.log(`[db-migrate] database=${dbName} applied=${applied.size} pending=${pending.length}`);
-
-    if (statusOnly || dryRun) {
-      for (const m of pending) console.log(`  PENDING  ${m.name}`);
-      console.log(dryRun ? "[db-migrate] dry run: nothing applied" : "[db-migrate] status only");
-      return;
-    }
 
     if (baseline) {
       if (!pending.length) {

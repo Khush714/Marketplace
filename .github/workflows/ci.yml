@@ -21,7 +21,7 @@ jobs:
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: postgres
+          POSTGRES_DB: savour_test
         ports:
           - 5432:5432
         options: >-
@@ -36,7 +36,10 @@ jobs:
       # CI is set by GitHub Actions too, so this holds even if this line is lost.
       REQUIRE_SECURITY_TESTS: "1"
       # Next build imports server modules that require the database URL.
-      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/savour_test
+      TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/savour_test
+      MIGRATIONS_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/savour_test
+      SETTLEMENT_RECORD_INTEGRATION_TEST: "1"
 
     steps:
       - uses: actions/checkout@v4
@@ -58,8 +61,20 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: Initialize test database schema
+        run: |
+          npx drizzle-kit generate --schema src/db/schema.ts --dialect postgresql --out /tmp/drizzle-out
+          psql "$DATABASE_URL" -f /tmp/drizzle-out/0000_initial.sql
+          rm -rf /tmp/drizzle-out
+
+      - name: Run database migrations
+        run: npm run db:migrate
+
       - name: Unit tests
-        run: npm run test:unit
+        run: npx tsx --test $(find tests -maxdepth 1 -name '*.test.ts' ! -name 'settlement-record-drain.integration.test.ts')
+
+      - name: Settlement record drain integration tests
+        run: npx tsx --test tests/settlement-record-drain.integration.test.ts
 
       - name: Security E2E tests (fail-closed)
         run: npm run test:security
