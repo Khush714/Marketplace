@@ -64,7 +64,9 @@ jobs:
       - name: Initialize test database schema
         run: |
           npx drizzle-kit generate --schema src/db/schema.ts --dialect postgresql --out /tmp/drizzle-out
-          psql "$DATABASE_URL" -f /tmp/drizzle-out/0000_initial.sql
+          initial=$(find /tmp/drizzle-out -maxdepth 1 -type f -name "0000_*.sql" -print -quit)
+          if [ -z "$initial" ]; then echo "Drizzle initial schema SQL was not generated."; exit 1; fi
+          psql "$DATABASE_URL" -f "$initial"
           rm -rf /tmp/drizzle-out
 
       - name: Run database migrations
