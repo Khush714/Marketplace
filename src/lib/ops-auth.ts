@@ -97,3 +97,63 @@ export async function requireOpsToken(req: NextRequest): Promise<Response | null
     { status: 503 },
   );
 }
+
+
+export type MerchantPayoutOpsPrincipal =
+  | { kind: "ops-token" }
+  | { kind: "owner-key"; restaurantId: number };
+
+export function merchantPayoutOpsActor(principal: MerchantPayoutOpsPrincipal): string {
+  return principal.kind === "owner-key"
+    ? `owner-key:${principal.restaurantId}`
+    : "ops-token";
+}
+
+/**
+ * Payout-specific Ops authentication that preserves the identity and scope
+ * of owner-key callers. Existing Ops routes continue using requireOpsToken.
+ */
+export async function authenticateMerchantPayoutOps(
+  req: NextRequest,
+): Promise<MerchantPayoutOpsPrincipal | Response> {
+  const expected = configuredOpsToken();
+
+  if (expected) {
+    const provided = (req.headers.get(OPS_TOKEN_HEADER) ?? "").trim();
+    if (provided && constantTimeEquals(provided, expected)) {
+      emitSecurityEvent("admin_login", { outcome: "success" });
+      return { kind: "ops-token" };
+    }
+  } else if (opsTokenOptional()) {
+    emitSecurityEvent("admin_login", { outcome: "success", reason: "open_surface" });
+    return { kind: "ops-token" };
+  }
+
+  const ownerKey = (req.headers.get(OWNER_KEY_HEADER) ?? "").trim();
+  const restaurantIdStr = (req.headers.get(RESTAURANT_ID_HEADER) ?? "").trim();
+  if (ownerKey && restaurantIdStr) {
+    const restaurantId = Number(restaurantIdStr);
+    if (Number.isInteger(restaurantId) && restaurantId > 0) {
+      const ok = await verifyOwnerKey(restaurantId, ownerKey);
+      if (ok) {
+        emitSecurityEvent("admin_login", { outcome: "success", reason: "owner_key" });
+        return { kind: "owner-key", restaurantId };
+      }
+    }
+  }
+
+  if (expected) {
+    emitSecurityEvent("admin_login", { outcome: "failure", reason: "token_mismatch" });
+    return Response.json({ ok: false, error: "unauthorized" }, { status: 401 });
+  }
+
+  emitSecurityEvent("admin_login", { outcome: "failure", reason: "not_configured" });
+  return Response.json(
+    {
+      ok: false,
+      error: "Ops access is not configured on this deployment",
+      code: "OPS_TOKEN_UNAVAILABLE",
+    },
+    { status: 503 },
+  );
+}
