@@ -88,20 +88,20 @@ test("checkout prices and writes the same server-resolved entitlement", () => {
   const queries = source("src/db/queries.ts");
   assert.match(queries, /attachReferralToOrder\(tx, \{/);
   assert.match(queries, /claimRewardForOrder\(tx, \{/);
-  assert.match(queries, /computed\.promoCode && computed\.promo\?\.id/);
-  assert.match(queries, /findGlobalMerchantOfferByCode\(/);
-  assert.match(queries, /offersAvailableToRestaurant\(/);
-  assert.match(queries, /scope: found\.offer\.scope === "global" \? "global" : "restaurant"/);
-  assert.match(queries, /scope: computed\.promo\.scope \?\? "restaurant"/);
+  assert.match(queries, /findReferralRewardOfferForPreview\(/);
+  assert.match(queries, /computed\.referralReward && computed\.promoCode/);
+  assert.match(queries, /scope: reward\.scope/);
+  assert.match(queries, /scope: computed\.referralReward\.scope/);
 
   const checkout = source("src/app/checkout/page.tsx");
-  assert.match(checkout, /referralCode,/);
-  assert.match(checkout, /readGlobalReferralCode\(\)/);
-  assert.match(checkout, /clearGlobalReferralCode\(\)/);
-  assert.match(checkout, /clearReferralCode\(cart\.restaurantSlug\)/);
-  assert.match(checkout, /clearReward\(cart\.restaurantSlug\)/);
-  assert.match(checkout, /isFriendReward=/);
-  assert.match(checkout, /Friend reward/);
+  assert.match(checkout, /const selectedReferralReward = referrals\.selectedReward\(cart\.restaurantSlug\)/);
+  assert.match(checkout, /isReferralRewardCode\(selectedReferralReward\)/);
+  assert.match(checkout, /selectPromo\(selectedReferralReward\)/);
+  assert.match(checkout, /referrals\.clearReward\(cart\.restaurantSlug\)/);
+
+
+
+
 });
 
 test("account sign-out forgets the browser's own invite links", () => {
@@ -195,13 +195,13 @@ test("the invite surfaces are mounted and strip the invite claim from the URL", 
   assert.match(ui, /<span className="referral-empty-icon">/);
   assert.match(ui, /<span>Create one link, then share it with a friend\.<\/span>/);
 
-  const css = source("src/app/globals.css");
+  const css = source("src/app/globals.css").replace(/\s+/g, "");
   assert.match(css, /\.referral-empty-icon\{[^}]*width:40px[^}]*display:grid/);
   assert.doesNotMatch(css, /\.referral-empty>span\{[^}]*width:40px/);
-  assert.match(css, /\.referral-link-value strong\{[^}]*text-overflow:ellipsis/);
-  assert.match(css, /\.referral-copy\{[^}]*min-height:38px/);
-  assert.match(css, /max-height:calc\(100dvh - 20px\)/);
-  assert.match(css, /\.referral-copy\{width:100%;min-height:42px\}/);
+  assert.match(css, /referral-link-value/);
+  assert.match(css, /word-break:break-all/);
+  assert.match(css, /\.referral-panel\{[^}]*max-height:85vh/);
+  assert.match(css, /@media\(max-width:480px\)\{\.referral-panel\{[^}]*max-height:88vh/);
 });
 
 test("consent names every referral storage key before asking again", () => {

@@ -10,7 +10,7 @@ import {
 import {
   calculateNetPayable,
   validateComponents,
-  buildComponentsFromPaymentOrder,
+  buildSettlementComponents,
 } from "../src/lib/settlement-calculation";
 import {
   normalizePayoutBatchStatus,
@@ -297,11 +297,14 @@ test("Ledger: double-entry money conservation", () => {
 
 // ── Calculation safeguards ──
 test("Calculation: no double counting of customer GST", () => {
-  const components = buildComponentsFromPaymentOrder({
-    amountCents: 118_000, // Includes 18,000 customer GST
-    platformFeeCents: 12_000,
-    refundedAmountCents: 0,
-    gstRateBps: 1800,
+  const components = buildSettlementComponents({
+    grossPaise: 118_000,
+    restaurantFundedDiscountPaise: 0,
+    marketplaceFundedDiscountPaise: 0,
+    commissionableBasePaise: 12_000,
+    commissionRateBps: 10_000,
+    commissionGstRateBps: 1_800,
+    refundPaise: 0,
   });
   // Commission GST = 12,000 * 18% = 2,160
   assert.equal(components.commissionGstPaise, 2_160);

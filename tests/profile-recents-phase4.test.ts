@@ -202,8 +202,8 @@ test("profile page exposes recents to guests, outside the signed-in block", () =
 });
 
 test("consent names the new recents data and asks again after the change", () => {
-  assert.equal(CONSENT_VERSION, 3);
-  assert.equal(CONSENT_STORAGE_KEY, "crave.consent.v3");
+  assert.equal(CONSENT_VERSION, 5);
+  assert.equal(CONSENT_STORAGE_KEY, "crave.consent.v5");
   const personalisation = CONSENT_CATEGORIES.find((c) => c.id === "personalisation");
   assert.ok(personalisation, "personalisation category is missing");
   assert.match(personalisation.label, /recents/i);

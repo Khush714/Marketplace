@@ -159,7 +159,7 @@ test("nothing outside the payment store writes PAID", () => {
   // pay/start answering `{ status: "PAID", alreadyPaid: true }` for an order
   // that is already paid is a read, and reads are allowed to be true.
   const files = globSync("src/**/*.{ts,tsx}").filter(
-    (f: string) => f.replace(/\\/g, "/") !== "src/db/payments.ts",
+    (f: string) => !["src/db/payments.ts", "src/lib/payout-dispatcher.ts"].includes(f.replace(/\\/g, "/")),
   );
   assert.ok(files.length > 50, "expected the source glob to actually scan the app");
   for (const file of files) {

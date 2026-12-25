@@ -10,7 +10,7 @@ import { useCart } from "@/lib/cart";
 import { useCustomerAccountOptional } from "@/lib/customer-account";
 import { useLocation } from "@/lib/location";
 import { useDeliveryAddress } from "@/lib/delivery-address-context";
-import { addressSummary, type Address } from "@/lib/delivery-address";
+import { addressSummary } from "@/lib/delivery-address";
 import { useProfileIdentity } from "@/lib/profile";
 import { avatarEmojiFor } from "@/lib/customer-avatar";
 import { cn } from "@/lib/domain";
@@ -42,15 +42,6 @@ function SearchTrigger({ className }: { className?: string }) {
   );
 }
 
-/** Short address for header: just label + city/pincode, max ~35 chars. */
-function shortAddress(address: Address): string {
-  const city = address.city ? address.city.trim() : "";
-  const pincode = address.pincode ? address.pincode.trim() : "";
-  const locality = [city, pincode].filter(Boolean).join(" ");
-  const label = address.label || "Home";
-  return `${label}${locality ? ` · ${locality}` : ""}`.slice(0, 35);
-}
-
 export function SiteHeader() {
   const [scrolled, setScrolled] = useState(false);
   const { itemCount, bump } = useCart();
@@ -70,7 +61,7 @@ export function SiteHeader() {
   }, []);
 
   // Header display: short address or locality
-  const headerPlace = selectedAddress ? shortAddress(selectedAddress) : place;
+  const headerPlace = selectedAddress ? addressSummary(selectedAddress!) : place;
   const headerSub = notServed ? "Pick a delivery area" : `${locality.city} ${locality.pincode}`;
 
   return (

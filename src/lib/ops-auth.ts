@@ -20,10 +20,10 @@ import { verifyOwnerKey } from "@/lib/security/restaurant-auth";
  *   - Header-only. Credentials ride headers, never a query string, which would
  *     leak into logs, proxies and browser history.
  *
- * Two credentials are accepted:
- *   1. `x-ops-token` — the legacy `POS_DELIVERY_OPS_TOKEN` bearer token.
- *   2. `x-owner-key` + `x-restaurant-id` — an owner key verified against the
- *     restaurant's stored key hash, scoping the call to that restaurant.
+ * `requireOpsToken` accepts only `POS_DELIVERY_OPS_TOKEN`. Restaurant owner-key
+ * authentication is separate: `authenticateMerchantPayoutOps` verifies owner
+ * keys against `restaurants.ownerKeyHash` and scopes them to a single
+ * restaurant for payout-request routes only.
  */
 
 export const OPS_TOKEN_HEADER = "x-ops-token";
@@ -48,13 +48,12 @@ function constantTimeEquals(a: string, b: string): boolean {
 
 /**
  * Returns a 401 `Response` when the caller is not authorized, or `null` when
- * the request may proceed. Accepts either the ops token or a valid owner key
- * for the given restaurant. Production without a configured token always denies.
+ * the request may proceed. Accepts only the configured `POS_DELIVERY_OPS_TOKEN`
+ * bearer token. Production without a configured token always denies.
  */
 export async function requireOpsToken(req: NextRequest): Promise<Response | null> {
   const expected = configuredOpsToken();
 
-  // Try ops token first
   if (expected) {
     const provided = (req.headers.get(OPS_TOKEN_HEADER) ?? "").trim();
     if (provided && constantTimeEquals(provided, expected)) {
@@ -62,27 +61,10 @@ export async function requireOpsToken(req: NextRequest): Promise<Response | null
       return null;
     }
   } else if (opsTokenOptional()) {
-    // Development's open surface: authorized, but only because nothing is
-    // configured.
     emitSecurityEvent("admin_login", { outcome: "success", reason: "open_surface" });
     return null;
   }
 
-  // Try owner key + restaurant ID
-  const ownerKey = (req.headers.get(OWNER_KEY_HEADER) ?? "").trim();
-  const restaurantIdStr = (req.headers.get(RESTAURANT_ID_HEADER) ?? "").trim();
-  if (ownerKey && restaurantIdStr) {
-    const restaurantId = Number(restaurantIdStr);
-    if (Number.isInteger(restaurantId) && restaurantId > 0) {
-      const ok = await verifyOwnerKey(restaurantId, ownerKey);
-      if (ok) {
-        emitSecurityEvent("admin_login", { outcome: "success", reason: "owner_key" });
-        return null;
-      }
-    }
-  }
-
-  // Failure handling
   if (expected) {
     emitSecurityEvent("admin_login", { outcome: "failure", reason: "token_mismatch" });
     return Response.json({ ok: false, error: "unauthorized" }, { status: 401 });
