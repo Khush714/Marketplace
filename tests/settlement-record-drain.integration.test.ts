@@ -389,7 +389,7 @@ testDb("renewLane - wrong owner rejected", async () => {
     const renewed = await store.renewLane(claimed, "owner-B", 30_000, new Date());
     assert.equal(
       renewed,
-      null,
+      false,
       "Different owner should not be able to renew while lease is valid"
     );
   } finally {
@@ -461,7 +461,7 @@ testDb("renewLane - expired lease rejected", async () => {
     const renewed = await store.renewLane(claimed, "owner-A", 5_000, afterExpiry);
     assert.equal(
       renewed,
-      null,
+      false,
       "Expired lease should not be renewable by the same owner"
     );
   } finally {

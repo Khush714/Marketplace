@@ -131,7 +131,7 @@ export function createSettlementRecordDrainStore(db: DbClient): DrainStore {
         .onConflictDoUpdate({
           target: [settlementRecordDrainCursors.restaurantId, settlementRecordDrainCursors.lane],
           set: { leaseOwner: owner, leaseUntil, updatedAt: now },
-          setWhere: openLease,
+          setWhere: or(openLease, eq(settlementRecordDrainCursors.leaseOwner, owner)),
         })
         .returning();
       return claimed ? toCursorState(claimed) : null;
