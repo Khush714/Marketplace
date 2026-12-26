@@ -9,7 +9,7 @@ import { executeBatch } from "@/lib/batch-approval-service";
 export const dynamic = "force-dynamic";
 
 /**
- * Admin: execute an APPROVED batch — initiate the provider transfer.
+ * Admin: queue execution for an APPROVED batch; provider submission is handled separately.
  * Requires ops token. This is the first point where money is committed to
  * the provider; provider confirmation (not API acceptance) marks PAID.
  */

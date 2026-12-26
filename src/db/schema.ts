@@ -2168,6 +2168,7 @@ export const marketplacePayoutInstructions = pgTable("marketplace_payout_instruc
 }, (t) => [
   index("marketplace_payout_instructions_restaurant_idx").on(t.restaurantId, t.createdAt),
   index("marketplace_payout_instructions_status_idx").on(t.status),
+  uniqueIndex("marketplace_payout_instructions_batch_unique").on(t.batchId).where(sql`${t.batchId} IS NOT NULL`),
 ]);
 
 /** Append-only payout event history. */
