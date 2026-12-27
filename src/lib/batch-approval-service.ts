@@ -281,7 +281,7 @@ export async function approveBatch(input: {
 export async function executeBatch(input: {
   batchId: string;
   restaurantId: number;
-  destinationReference: string;
+  payoutAccountReference: string;
   idempotencyKey: string;
   actor: string;
 }): Promise<BatchExecutionResult> {
@@ -348,7 +348,7 @@ export async function executeBatch(input: {
         reference: batch.reference,
         checksum: batch.checksum,
         amountPaise: batch.netCents,
-        destinationReference: input.destinationReference,
+        payoutAccountReference: input.payoutAccountReference,
         idempotencyKey: input.idempotencyKey,
         actor: input.actor,
       },

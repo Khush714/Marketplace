@@ -1546,10 +1546,284 @@ export const merchantPayoutAccounts = pgTable(
     maskedLabel: text("masked_label").notNull(),
     reference: text("reference"),
     status: text("status").notNull().default("configured"),
+    // Phase C2: RazorpayX beneficiary linkage (additive). Fingerprints are HMAC digests only; raw destination stays encrypted.
+    destinationFingerprint: text("destination_fingerprint"),
+    destinationFingerprintKeyVersion: integer("destination_fingerprint_key_version"),
+    destinationVersion: integer("destination_version").notNull().default(1),
+    bankPayoutMode: text("bank_payout_mode"),
+    providerLinkStatus: text("provider_link_status").notNull().default("not_linked"),
+    providerContactId: text("provider_contact_id"),
+    providerFundAccountId: text("provider_fund_account_id"),
+    providerLinkErrorCode: text("provider_link_error_code"),
+    providerLinkUpdatedAt: timestamp("provider_link_updated_at", { withTimezone: true }),
+    // Phase C2: RazorpayX beneficiary linkage (additive). Fingerprints are HMAC digests only; raw destination stays encrypted.
+    contactReferenceId: text("contact_reference_id"),
+    encryptedDestinationKeyVersion: integer("encrypted_destination_key_version"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index("merchant_payout_accounts_restaurant_idx").on(t.restaurantId)],
+  (t) => [
+    index("merchant_payout_accounts_restaurant_idx").on(t.restaurantId),
+    uniqueIndex("mpx_accounts_restaurant_id_id_unique").on(t.restaurantId, t.id),
+    index("merchant_payout_accounts_provider_link_status_idx").on(t.providerLinkStatus, t.updatedAt),
+    check("merchant_payout_accounts_destination_version_check", sql`${t.destinationVersion} >= 1`),
+    check("merchant_payout_accounts_bank_payout_mode_check", sql`${t.bankPayoutMode} IS NULL OR ${t.bankPayoutMode} IN ('IMPS', 'NEFT', 'RTGS')`),
+    check("merchant_payout_accounts_provider_link_status_check", sql`${t.providerLinkStatus} IN ('not_linked', 'pending', 'linked', 'invalid', 'reconciliation_required')`),
+    check("merchant_payout_accounts_contact_reference_format_check", sql`${t.contactReferenceId} IS NULL OR ${t.contactReferenceId} ~ '^svrxr_[0-9a-z]+$'`),
+    check("merchant_payout_accounts_contact_reference_len_check", sql`char_length(${t.contactReferenceId}) <= 40`),
+    check("merchant_payout_accounts_encrypted_destination_key_version_check", sql`${t.encryptedDestinationKeyVersion} IS NULL OR ${t.encryptedDestinationKeyVersion} >= 1`),
+  ],
+);
+
+/**
+ * Phase C2: durable contact reservation before any provider HTTP call.
+ * Persists the exact intended request and local request identity before provider contact creation.
+ */
+export const merchantPayoutRazorpayxContactReservations = pgTable(
+  "merchant_payout_razorpayx_contact_reservations",
+  {
+    id: serial("id").primaryKey(),
+    restaurantId: integer("restaurant_id").notNull().references(() => restaurants.id, { onDelete: "restrict" }),
+    payoutAccountId: integer("payout_account_id").notNull().references(() => merchantPayoutAccounts.id, { onDelete: "restrict" }),
+    provider: text("provider").notNull().default("razorpayx"),
+    localRequestId: text("local_request_id").notNull(),
+    requestBodyHash: text("request_body_hash").notNull(),
+    contactIdentityHash: text("contact_identity_hash"),
+    contactIdentityHashKeyVersion: integer("contact_identity_hash_key_version"),
+    providerContactId: text("provider_contact_id"),
+    providerContactReference: text("provider_contact_reference"),
+    status: text("status").notNull().default("pending"),
+    errorCode: text("error_code"),
+    errorDetail: text("error_detail"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    boundAt: timestamp("bound_at", { withTimezone: true }),
+    reconciliationRequiredAt: timestamp("reconciliation_required_at", { withTimezone: true }),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    resolvedBy: text("resolved_by"),
+    resolutionEvidence: text("resolution_evidence"),
+  },
+  (t) => [
+    uniqueIndex("merchant_payout_razorpayx_contact_reservations_restaurant_id_id_unique").on(t.restaurantId, t.id),
+    uniqueIndex("merchant_payout_razorpayx_contact_reservations_local_request_unique").on(t.provider, t.localRequestId),
+    uniqueIndex("merchant_payout_razorpayx_contact_reservations_active_unique").on(t.provider, t.restaurantId).where(sql`${t.status} IN ('pending', 'reconciliation_required')`),
+    index("merchant_payout_razorpayx_contact_reservations_restaurant_status_idx").on(t.restaurantId, t.provider, t.status),
+    check("merchant_payout_razorpayx_contact_reservations_provider_check", sql`${t.provider} = 'razorpayx'`),
+    check("merchant_payout_razorpayx_contact_reservations_status_check", sql`${t.status} IN ('pending', 'bound', 'failed', 'reconciliation_required')`),
+    check("merchant_payout_razorpayx_contact_reservations_contact_identity_hash_key_version_check", sql`${t.contactIdentityHashKeyVersion} IS NULL OR ${t.contactIdentityHashKeyVersion} >= 1`),
+    foreignKey({
+      name: "mpx_contact_reservations_payout_account_restaurant_fk",
+      columns: [t.restaurantId, t.payoutAccountId],
+      foreignColumns: [merchantPayoutAccounts.restaurantId, merchantPayoutAccounts.id],
+    }).onDelete("restrict"),
+  ],
+);
+
+/**
+ * Phase C2: historical RazorpayX contact mappings (server-only usage in later phases).
+ * Multiple rows per restaurant/provider allowed; at most one current row.
+ * contact_reference_id is deterministic and key-rotation-independent: svrxr_<base36(restaurant_id)>.
+ */
+export const merchantPayoutRazorpayxContacts = pgTable(
+  "merchant_payout_razorpayx_contacts",
+  {
+    id: serial("id").primaryKey(),
+    restaurantId: integer("restaurant_id").notNull().references(() => restaurants.id, { onDelete: "restrict" }),
+    payoutAccountId: integer("payout_account_id").notNull().references(() => merchantPayoutAccounts.id, { onDelete: "restrict" }),
+    provider: text("provider").notNull().default("razorpayx"),
+    localRequestId: text("local_request_id").notNull(),
+    contactReferenceId: text("contact_reference_id").notNull(),
+    contactIdentityHash: text("contact_identity_hash"),
+    contactIdentityHashKeyVersion: integer("contact_identity_hash_key_version"),
+    contactId: text("contact_id"),
+    reservationId: integer("reservation_id"),
+    status: text("status").notNull().default("pending"),
+    errorCode: text("error_code"),
+    errorDetail: text("error_detail"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    madeCurrentAt: timestamp("made_current_at", { withTimezone: true }),
+    supersededAt: timestamp("superseded_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("mpx_contacts_restaurant_id_id_unique").on(t.restaurantId, t.id),
+    uniqueIndex("merchant_payout_razorpayx_contacts_local_request_unique").on(t.provider, t.localRequestId),
+    uniqueIndex("merchant_payout_razorpayx_contacts_contact_id_unique").on(t.provider, t.contactId).where(sql`${t.contactId} IS NOT NULL`),
+    uniqueIndex("merchant_payout_razorpayx_contacts_current_unique").on(t.provider, t.restaurantId).where(sql`${t.status} = 'current'`),
+    index("merchant_payout_razorpayx_contacts_restaurant_status_idx").on(t.restaurantId, t.provider, t.status),
+    index("merchant_payout_razorpayx_contacts_payout_account_idx").on(t.payoutAccountId),
+    check("merchant_payout_razorpayx_contacts_provider_check", sql`${t.provider} = 'razorpayx'`),
+    check("merchant_payout_razorpayx_contacts_status_check", sql`${t.status} IN ('pending', 'current', 'superseded', 'failed', 'reconciliation_required')`),
+    check("merchant_payout_razorpayx_contacts_contact_identity_hash_key_version_check", sql`${t.contactIdentityHashKeyVersion} IS NULL OR ${t.contactIdentityHashKeyVersion} >= 1`),
+    check("merchant_payout_razorpayx_contacts_reference_len_check", sql`char_length(${t.contactReferenceId}) <= 40`),
+    check("merchant_payout_razorpayx_contacts_reference_format_check", sql`${t.contactReferenceId} ~ '^svrxr_[0-9a-z]+$'`),
+    check("merchant_payout_razorpayx_contacts_current_has_id_check", sql`${t.status} <> 'current' OR ${t.contactId} IS NOT NULL`),
+    foreignKey({
+      name: "mpx_contacts_payout_account_restaurant_fk",
+      columns: [t.restaurantId, t.payoutAccountId],
+      foreignColumns: [merchantPayoutAccounts.restaurantId, merchantPayoutAccounts.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "mpx_contacts_reservation_fk",
+      columns: [t.restaurantId, t.reservationId],
+      foreignColumns: [merchantPayoutRazorpayxContactReservations.restaurantId, merchantPayoutRazorpayxContactReservations.id],
+    }).onDelete("restrict"),
+  ],
+);
+
+/**
+ * Phase C2: append-only contact audit events.
+ * Records state transitions and administrative actions on contact identity versions.
+ * Not used as a beneficiary identity FK target.
+ */
+export const merchantPayoutRazorpayxContactAudit = pgTable(
+  "merchant_payout_razorpayx_contact_audit",
+  {
+    id: serial("id").primaryKey(),
+    contactId: integer("contact_id").notNull(),
+    restaurantId: integer("restaurant_id").notNull(),
+    previousStatus: text("previous_status"),
+    newStatus: text("new_status").notNull(),
+    changedBy: text("changed_by").notNull(),
+    changedAt: timestamp("changed_at", { withTimezone: true }).notNull().defaultNow(),
+    reason: text("reason"),
+    previousValues: jsonb("previous_values").notNull().default('{}'),
+    newValues: jsonb("new_values").notNull().default('{}'),
+  },
+  (t) => [
+    index("merchant_payout_razorpayx_contact_audit_contact_idx").on(t.contactId, t.changedAt),
+    index("merchant_payout_razorpayx_contact_audit_restaurant_idx").on(t.restaurantId, t.changedAt),
+    check("merchant_payout_razorpayx_contact_audit_new_status_check", sql`${t.newStatus} IN ('pending', 'current', 'superseded', 'failed', 'reconciliation_required')`),
+    foreignKey({
+      name: "mpx_contact_audit_contact_restaurant_fk",
+      columns: [t.restaurantId, t.contactId],
+      foreignColumns: [merchantPayoutRazorpayxContacts.restaurantId, merchantPayoutRazorpayxContacts.id],
+    }).onDelete("restrict"),
+  ],
+);
+
+/**
+ * Phase C2: historical RazorpayX fund-account mappings.
+ * Bound to exact contact mapping row + destination version/fingerprint.
+ * Multiple rows may exist for same destination version when contact changes; only one current selection per restaurant/provider.
+ */
+export const merchantPayoutRazorpayxFundAccounts = pgTable(
+  "merchant_payout_razorpayx_fund_accounts",
+  {
+    id: serial("id").primaryKey(),
+    restaurantId: integer("restaurant_id").notNull().references(() => restaurants.id, { onDelete: "restrict" }),
+    payoutAccountId: integer("payout_account_id").notNull().references(() => merchantPayoutAccounts.id, { onDelete: "restrict" }),
+    contactRowId: integer("contact_row_id").notNull().references(() => merchantPayoutRazorpayxContacts.id, { onDelete: "restrict" }),
+    provider: text("provider").notNull().default("razorpayx"),
+    providerContactId: text("provider_contact_id").notNull(),
+    payoutAccountReference: text("payout_account_reference").notNull(),
+    destinationVersion: integer("destination_version").notNull(),
+    destinationFingerprint: text("destination_fingerprint").notNull(),
+    destinationFingerprintKeyVersion: integer("destination_fingerprint_key_version").notNull(),
+    accountType: text("account_type").notNull(),
+    bankPayoutMode: text("bank_payout_mode"),
+    fundAccountId: text("fund_account_id"),
+    localRequestId: text("local_request_id").notNull(),
+    encryptedDestination: text("encrypted_destination").notNull(),
+    destinationEncryptionKeyVersion: integer("destination_encryption_key_version").notNull(),
+    selectionStatus: text("selection_status").notNull().default("pending"),
+    providerBindingStatus: text("provider_binding_status").notNull().default("unbound"),
+    errorCode: text("error_code"),
+    errorDetail: text("error_detail"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    madeCurrentAt: timestamp("made_current_at", { withTimezone: true }),
+    replacedAt: timestamp("replaced_at", { withTimezone: true }),
+    boundAt: timestamp("bound_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("mpx_fund_accounts_restaurant_id_id_contact_row_id_unique").on(t.restaurantId, t.id, t.contactRowId),
+    uniqueIndex("mpx_fund_accounts_destination_contact_unique").on(t.provider, t.restaurantId, t.payoutAccountReference, t.destinationVersion, t.contactRowId),
+    uniqueIndex("merchant_payout_razorpayx_fund_accounts_local_request_unique").on(t.provider, t.localRequestId),
+    uniqueIndex("merchant_payout_razorpayx_fund_accounts_fund_account_id_unique").on(t.provider, t.fundAccountId).where(sql`${t.fundAccountId} IS NOT NULL`),
+    uniqueIndex("merchant_payout_razorpayx_fund_accounts_current_unique").on(t.provider, t.restaurantId).where(sql`${t.selectionStatus} = 'current'`),
+    uniqueIndex("mpx_fund_accounts_pending_current_dedupe_unique").on(t.provider, t.restaurantId, t.destinationFingerprint, t.accountType, t.contactRowId).where(sql`${t.selectionStatus} IN ('pending', 'current')`),
+    index("merchant_payout_razorpayx_fund_accounts_restaurant_status_idx").on(t.restaurantId, t.provider, t.selectionStatus),
+    index("mpx_fund_accounts_payout_account_version_idx").on(t.payoutAccountId, t.destinationVersion),
+    index("merchant_payout_razorpayx_fund_accounts_contact_row_idx").on(t.contactRowId),
+    check("merchant_payout_razorpayx_fund_accounts_provider_check", sql`${t.provider} = 'razorpayx'`),
+    check("merchant_payout_razorpayx_fund_accounts_selection_status_check", sql`${t.selectionStatus} IN ('pending', 'current', 'replaced', 'failed', 'reconciliation_required')`),
+    check("merchant_payout_razorpayx_fund_accounts_binding_status_check", sql`${t.providerBindingStatus} IN ('unbound', 'bound', 'provider_invalid', 'unknown')`),
+    check("merchant_payout_razorpayx_fund_accounts_mode_consistency_check", sql`(${t.accountType} = 'bank_account' AND ${t.bankPayoutMode} IN ('IMPS', 'NEFT', 'RTGS')) OR (${t.accountType} = 'vpa' AND ${t.bankPayoutMode} IS NULL)`),
+    check("mpx_fund_accounts_destination_version_check", sql`${t.destinationVersion} >= 1`),
+    check("mpx_fund_accounts_destination_fingerprint_key_version_check", sql`${t.destinationFingerprintKeyVersion} >= 1`),
+    check("mpx_fund_accounts_destination_encryption_key_version_check", sql`${t.destinationEncryptionKeyVersion} >= 1`),
+    check("merchant_payout_razorpayx_fund_accounts_current_bound_check", sql`${t.selectionStatus} <> 'current' OR (${t.fundAccountId} IS NOT NULL AND ${t.providerBindingStatus} = 'bound' AND ${t.providerContactId} IS NOT NULL AND ${t.contactRowId} IS NOT NULL)`),
+    foreignKey({
+      name: "mpx_fund_accounts_payout_account_restaurant_fk",
+      columns: [t.restaurantId, t.payoutAccountId],
+      foreignColumns: [merchantPayoutAccounts.restaurantId, merchantPayoutAccounts.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "mpx_fund_accounts_contact_restaurant_fk",
+      columns: [t.restaurantId, t.contactRowId],
+      foreignColumns: [merchantPayoutRazorpayxContacts.restaurantId, merchantPayoutRazorpayxContacts.id],
+    }).onDelete("restrict"),
+  ],
+);
+
+/**
+ * Phase C2: durable fund-account reservation before any provider HTTP call.
+ * Persists the exact intended request and local request identity before provider fund account creation.
+ */
+export const merchantPayoutRazorpayxFundAccountReservations = pgTable(
+  "merchant_payout_razorpayx_fund_account_reservations",
+  {
+    id: serial("id").primaryKey(),
+    restaurantId: integer("restaurant_id").notNull().references(() => restaurants.id, { onDelete: "restrict" }),
+    payoutAccountId: integer("payout_account_id").notNull().references(() => merchantPayoutAccounts.id, { onDelete: "restrict" }),
+    contactRowId: integer("contact_row_id").notNull().references(() => merchantPayoutRazorpayxContacts.id, { onDelete: "restrict" }),
+    provider: text("provider").notNull().default("razorpayx"),
+    localRequestId: text("local_request_id").notNull(),
+    requestBodyHash: text("request_body_hash").notNull(),
+    providerContactId: text("provider_contact_id").notNull(),
+    payoutAccountReference: text("payout_account_reference").notNull(),
+    destinationVersion: integer("destination_version").notNull(),
+    destinationFingerprint: text("destination_fingerprint").notNull(),
+    destinationFingerprintKeyVersion: integer("destination_fingerprint_key_version").notNull(),
+    accountType: text("account_type").notNull(),
+    bankPayoutMode: text("bank_payout_mode"),
+    encryptedDestination: text("encrypted_destination").notNull(),
+    destinationEncryptionKeyVersion: integer("destination_encryption_key_version").notNull(),
+    providerFundAccountId: text("provider_fund_account_id"),
+    status: text("status").notNull().default("pending"),
+    errorCode: text("error_code"),
+    errorDetail: text("error_detail"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    boundAt: timestamp("bound_at", { withTimezone: true }),
+    reconciliationRequiredAt: timestamp("reconciliation_required_at", { withTimezone: true }),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    resolvedBy: text("resolved_by"),
+    resolutionEvidence: text("resolution_evidence"),
+  },
+  (t) => [
+    uniqueIndex("merchant_payout_razorpayx_fund_account_reservations_local_request_unique").on(t.provider, t.localRequestId),
+    uniqueIndex("merchant_payout_razorpayx_fund_account_reservations_active_unique").on(t.provider, t.restaurantId, t.payoutAccountId).where(sql`${t.status} IN ('pending', 'reconciliation_required')`),
+    index("merchant_payout_razorpayx_fund_account_reservations_restaurant_status_idx").on(t.restaurantId, t.provider, t.status),
+    uniqueIndex("merchant_payout_razorpayx_fund_account_reservations_restaurant_id_id_unique").on(t.restaurantId, t.id),
+    check("merchant_payout_razorpayx_fund_account_reservations_provider_check", sql`${t.provider} = 'razorpayx'`),
+    check("merchant_payout_razorpayx_fund_account_reservations_status_check", sql`${t.status} IN ('pending', 'bound', 'failed', 'reconciliation_required')`),
+    check("mpx_fund_account_reservations_destination_version_check", sql`${t.destinationVersion} >= 1`),
+    check("mpx_fund_account_reservations_destination_fingerprint_key_version_check", sql`${t.destinationFingerprintKeyVersion} >= 1`),
+    check("mpx_fund_account_reservations_destination_encryption_key_version_check", sql`${t.destinationEncryptionKeyVersion} >= 1`),
+    check("merchant_payout_razorpayx_fund_account_reservations_mode_consistency_check", sql`(${t.accountType} = 'bank_account' AND ${t.bankPayoutMode} IN ('IMPS', 'NEFT', 'RTGS')) OR (${t.accountType} = 'vpa' AND ${t.bankPayoutMode} IS NULL)`),
+    foreignKey({
+      name: "mpx_fund_account_reservations_payout_account_restaurant_fk",
+      columns: [t.restaurantId, t.payoutAccountId],
+      foreignColumns: [merchantPayoutAccounts.restaurantId, merchantPayoutAccounts.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "mpx_fund_account_reservations_contact_restaurant_fk",
+      columns: [t.restaurantId, t.contactRowId],
+      foreignColumns: [merchantPayoutRazorpayxContacts.restaurantId, merchantPayoutRazorpayxContacts.id],
+    }).onDelete("restrict"),
+  ],
 );
 
 /**
@@ -2163,12 +2437,57 @@ export const marketplacePayoutInstructions = pgTable("marketplace_payout_instruc
   initiatedAt: timestamp("initiated_at", { withTimezone: true }),
   completedAt: timestamp("completed_at", { withTimezone: true }),
   sourceUpdatedAt: timestamp("source_updated_at", { withTimezone: true }),
+  // Phase C2: immutable historical provider/destination linkage (additive, nullable).
+  payoutAccountReference: text("payout_account_reference"),
+  destinationVersion: integer("destination_version"),
+  destinationFingerprint: text("destination_fingerprint"),
+  providerContactId: text("provider_contact_id"),
+  providerFundAccountId: text("provider_fund_account_id"),
+  providerAccountType: text("provider_account_type"),
+  payoutMode: text("payout_mode"),
+  // Beneficiary linkage: all-or-none. Either all NULL (legacy) or all NOT NULL (new path).
+  contactRowId: integer("contact_row_id"),
+  fundAccountRowId: integer("fund_account_row_id"),
+  destinationFingerprintKeyVersion: integer("destination_fingerprint_key_version"),
+  destinationEncryptionKeyVersion: integer("destination_encryption_key_version"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   index("marketplace_payout_instructions_restaurant_idx").on(t.restaurantId, t.createdAt),
   index("marketplace_payout_instructions_status_idx").on(t.status),
+  uniqueIndex("marketplace_payout_instructions_restaurant_id_id_unique").on(t.restaurantId, t.id),
   uniqueIndex("marketplace_payout_instructions_batch_unique").on(t.batchId).where(sql`${t.batchId} IS NOT NULL`),
+  index("marketplace_payout_instructions_provider_fund_account_idx").on(t.providerFundAccountId).where(sql`${t.providerFundAccountId} IS NOT NULL`),
+  check("marketplace_payout_instructions_destination_version_check", sql`${t.destinationVersion} IS NULL OR ${t.destinationVersion} >= 1`),
+  check("marketplace_payout_instructions_destination_fingerprint_key_version_check", sql`${t.destinationFingerprintKeyVersion} IS NULL OR ${t.destinationFingerprintKeyVersion} >= 1`),
+  check("marketplace_payout_instructions_destination_encryption_key_version_check", sql`${t.destinationEncryptionKeyVersion} IS NULL OR ${t.destinationEncryptionKeyVersion} >= 1`),
+  check("marketplace_payout_instructions_provider_account_type_check", sql`${t.providerAccountType} IS NULL OR ${t.providerAccountType} IN ('bank_account', 'vpa')`),
+  check("marketplace_payout_instructions_payout_mode_check", sql`${t.payoutMode} IS NULL OR ${t.payoutMode} IN ('IMPS', 'NEFT', 'RTGS', 'UPI')`),
+  check("marketplace_payout_instructions_beneficiary_linkage_all_or_none_check", sql`
+    (${t.contactRowId} IS NULL AND ${t.fundAccountRowId} IS NULL AND
+     ${t.payoutAccountReference} IS NULL AND ${t.destinationVersion} IS NULL AND
+     ${t.destinationFingerprint} IS NULL AND ${t.destinationFingerprintKeyVersion} IS NULL AND
+     ${t.destinationEncryptionKeyVersion} IS NULL AND ${t.providerContactId} IS NULL AND
+     ${t.providerFundAccountId} IS NULL AND ${t.providerAccountType} IS NULL AND ${t.payoutMode} IS NULL)
+    OR
+    (${t.contactRowId} IS NOT NULL AND ${t.fundAccountRowId} IS NOT NULL AND
+     ${t.payoutAccountReference} IS NOT NULL AND ${t.destinationVersion} IS NOT NULL AND
+     ${t.destinationFingerprint} IS NOT NULL AND ${t.destinationFingerprintKeyVersion} IS NOT NULL AND
+     ${t.destinationEncryptionKeyVersion} IS NOT NULL AND ${t.providerContactId} IS NOT NULL AND
+     ${t.providerFundAccountId} IS NOT NULL AND ${t.providerAccountType} IS NOT NULL AND ${t.payoutMode} IS NOT NULL)
+  `),
+  // Composite FK: (restaurant_id, fund_account_row_id, contact_row_id) → fund_accounts(restaurant_id, id, contact_row_id)
+  foreignKey({
+    name: "mpx_instructions_fund_account_contact_fk",
+    columns: [t.restaurantId, t.fundAccountRowId, t.contactRowId],
+    foreignColumns: [merchantPayoutRazorpayxFundAccounts.restaurantId, merchantPayoutRazorpayxFundAccounts.id, merchantPayoutRazorpayxFundAccounts.contactRowId],
+  }).onDelete("restrict"),
+  // Same-restaurant contact validation FK
+  foreignKey({
+    name: "mpx_instructions_contact_restaurant_fk",
+    columns: [t.restaurantId, t.contactRowId],
+    foreignColumns: [merchantPayoutRazorpayxContacts.restaurantId, merchantPayoutRazorpayxContacts.id],
+  }).onDelete("restrict"),
 ]);
 
 /** Append-only payout event history. */
@@ -2614,3 +2933,47 @@ export const settlementRecordDiscoveryCheckpoints = pgTable(
 
 export type SettlementRecordDiscoveryCheckpointRow =
   typeof settlementRecordDiscoveryCheckpoints.$inferSelect;
+
+/**
+ * Phase C3: append-only reconciliation evidence ledger for RazorpayX payout
+ * beneficiary lifecycle events. Records that evidence was attached to a
+ * specific contact or fund-account reservation during reconciliation.
+ * Rows are immutable (append-only): UPDATE, DELETE and TRUNCATE are rejected
+ * by database triggers.
+ */
+export const merchantPayoutRazorpayxReconciliationEvidence = pgTable(
+  "merchant_payout_razorpayx_reconciliation_evidence",
+  {
+    id: serial("id").primaryKey(),
+    restaurantId: integer("restaurant_id").notNull().references(() => restaurants.id, { onDelete: "restrict" }),
+    contactReservationId: integer("contact_reservation_id"),
+    fundAccountReservationId: integer("fund_account_reservation_id"),
+    eventType: text("event_type").notNull(),
+    recordedBy: text("recorded_by").notNull(),
+    evidenceNote: text("evidence_note").notNull(),
+    evidenceReference: text("evidence_reference"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("merchant_payout_razorpayx_reconciliation_evidence_contact_reservation_idx").on(t.contactReservationId),
+    index("merchant_payout_razorpayx_reconciliation_evidence_fund_account_reservation_idx").on(t.fundAccountReservationId),
+    check("merchant_payout_razorpayx_reconciliation_evidence_exactly_one_reservation_check", sql`
+      (${t.contactReservationId} IS NOT NULL) <> (${t.fundAccountReservationId} IS NOT NULL)
+    `),
+    check("merchant_payout_razorpayx_reconciliation_evidence_event_type_check", sql`${t.eventType} = 'evidence_added'`),
+    check("merchant_payout_razorpayx_reconciliation_evidence_recorded_by_check", sql`length(trim(${t.recordedBy})) > 0`),
+    check("merchant_payout_razorpayx_reconciliation_evidence_evidence_note_check", sql`length(trim(${t.evidenceNote})) > 0`),
+    foreignKey({
+      name: "mpx_reconciliation_evidence_contact_reservation_fk",
+      columns: [t.restaurantId, t.contactReservationId],
+      foreignColumns: [merchantPayoutRazorpayxContactReservations.restaurantId, merchantPayoutRazorpayxContactReservations.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "mpx_reconciliation_evidence_fund_account_reservation_fk",
+      columns: [t.restaurantId, t.fundAccountReservationId],
+      foreignColumns: [merchantPayoutRazorpayxFundAccountReservations.restaurantId, merchantPayoutRazorpayxFundAccountReservations.id],
+    }).onDelete("restrict"),
+  ],
+);
+
+export type MerchantPayoutRazorpayxReconciliationEvidenceRow = typeof merchantPayoutRazorpayxReconciliationEvidence.$inferSelect;

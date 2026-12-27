@@ -7,6 +7,7 @@ import {
   merchantPayoutBatches,
   merchantPayoutBatchLines,
   merchantPayoutEvents,
+  merchantPayoutRazorpayxFundAccounts,
   marketplacePayoutInstructions,
   marketplacePayoutEvents,
   settlementLedgerEntries,
@@ -47,6 +48,11 @@ export { verifyRazorpayWebhookSignature };
  * Submit an authorized payout instruction for an approved batch.
  * Creates the instruction row and an append-only event.
  * Idempotent: same idempotencyKey returns the existing instruction.
+ *
+ * For a new instruction, the immutable snapshot of the restaurant's current
+ * RazorpayX fund account (beneficiary) is captured inside the same
+ * transaction. A new instruction cannot be created without a valid current
+ * provider-bound beneficiary.
  */
 export async function dispatchPayout(input: {
   batchId: string;
@@ -70,80 +76,188 @@ export async function dispatchPayout(input: {
     };
   }
 
-  const payoutReference = `po_${randomBytes(12).toString("hex")}`;
-  const now = new Date();
+  return db.transaction(async (tx) => {
+    const now = new Date();
 
-  const [instruction] = await db
-    .insert(marketplacePayoutInstructions)
-    .values({
-      restaurantId: input.restaurantId,
-      batchId: input.batchId,
-      payoutReference,
+    // Lock the restaurant row first to serialize beneficiary selection and dispatch.
+    const [restaurant] = await tx
+      .select({ id: restaurants.id })
+      .from(restaurants)
+      .where(eq(restaurants.id, input.restaurantId))
+      .limit(1)
+      .for("update");
+
+    if (!restaurant) {
+      throw new Error(`Restaurant ${input.restaurantId} not found.`);
+    }
+
+    // Select and lock the restaurant's current RazorpayX fund-account row.
+    const [fundAccount] = await tx
+      .select({
+        id: merchantPayoutRazorpayxFundAccounts.id,
+        contactRowId: merchantPayoutRazorpayxFundAccounts.contactRowId,
+        payoutAccountId: merchantPayoutRazorpayxFundAccounts.payoutAccountId,
+        payoutAccountReference: merchantPayoutRazorpayxFundAccounts.payoutAccountReference,
+        destinationVersion: merchantPayoutRazorpayxFundAccounts.destinationVersion,
+        destinationFingerprint: merchantPayoutRazorpayxFundAccounts.destinationFingerprint,
+        destinationFingerprintKeyVersion: merchantPayoutRazorpayxFundAccounts.destinationFingerprintKeyVersion,
+        accountType: merchantPayoutRazorpayxFundAccounts.accountType,
+        bankPayoutMode: merchantPayoutRazorpayxFundAccounts.bankPayoutMode,
+        providerContactId: merchantPayoutRazorpayxFundAccounts.providerContactId,
+        providerFundAccountId: merchantPayoutRazorpayxFundAccounts.fundAccountId,
+        destinationEncryptionKeyVersion: merchantPayoutRazorpayxFundAccounts.destinationEncryptionKeyVersion,
+        selectionStatus: merchantPayoutRazorpayxFundAccounts.selectionStatus,
+        providerBindingStatus: merchantPayoutRazorpayxFundAccounts.providerBindingStatus,
+      })
+      .from(merchantPayoutRazorpayxFundAccounts)
+      .where(
+        and(
+          eq(merchantPayoutRazorpayxFundAccounts.restaurantId, input.restaurantId),
+          eq(merchantPayoutRazorpayxFundAccounts.provider, "razorpayx"),
+          eq(merchantPayoutRazorpayxFundAccounts.selectionStatus, "current"),
+        ),
+      )
+      .limit(1)
+      .for("update");
+
+    if (!fundAccount) {
+      throw new Error(
+        `No current RazorpayX fund account found for restaurant ${input.restaurantId}.`,
+      );
+    }
+
+    if (
+      fundAccount.providerBindingStatus !== "bound" ||
+      !fundAccount.providerFundAccountId ||
+      !fundAccount.providerContactId
+    ) {
+      throw new Error(
+        `Fund account for restaurant ${input.restaurantId} is not bound to a provider beneficiary.`,
+      );
+    }
+
+    // Validate required snapshot fields are present.
+    if (
+      !fundAccount.contactRowId ||
+      !fundAccount.payoutAccountId ||
+      !fundAccount.destinationVersion ||
+      !fundAccount.destinationFingerprint ||
+      !fundAccount.destinationFingerprintKeyVersion ||
+      !fundAccount.destinationEncryptionKeyVersion
+    ) {
+      throw new Error(
+        `Fund account for restaurant ${input.restaurantId} has incomplete beneficiary snapshot data.`,
+      );
+    }
+
+    // Validate account type and payout mode. Do not guess a mode.
+    let payoutMode: string;
+    if (fundAccount.accountType === "vpa") {
+      payoutMode = "UPI";
+    } else if (fundAccount.accountType === "bank_account") {
+      if (
+        fundAccount.bankPayoutMode !== "IMPS" &&
+        fundAccount.bankPayoutMode !== "NEFT" &&
+        fundAccount.bankPayoutMode !== "RTGS"
+      ) {
+        throw new Error(
+          `Bank account fund account requires an explicit payout mode: IMPS, NEFT, or RTGS.`,
+        );
+      }
+      payoutMode = fundAccount.bankPayoutMode;
+    } else {
+      throw new Error(
+        `Unsupported fund account type: ${fundAccount.accountType}.`,
+      );
+    }
+
+    const payoutReference = `po_${randomBytes(12).toString("hex")}`;
+
+    const [instruction] = await tx
+      .insert(marketplacePayoutInstructions)
+      .values({
+        restaurantId: input.restaurantId,
+        batchId: input.batchId,
+        payoutReference,
+        idempotencyKey: input.idempotencyKey,
+        amountPaise: input.amountPaise,
+        currency: "INR",
+        destinationReference: input.destinationReference,
+        provider: "razorpayx",
+        status: "created",
+        // Immutable beneficiary snapshot from the locked current fund-account row.
+        payoutAccountReference: fundAccount.payoutAccountReference,
+        destinationVersion: fundAccount.destinationVersion,
+        destinationFingerprint: fundAccount.destinationFingerprint,
+        destinationFingerprintKeyVersion: fundAccount.destinationFingerprintKeyVersion,
+        destinationEncryptionKeyVersion: fundAccount.destinationEncryptionKeyVersion,
+        providerContactId: fundAccount.providerContactId,
+        providerFundAccountId: fundAccount.providerFundAccountId,
+        providerAccountType: fundAccount.accountType,
+        payoutMode,
+        contactRowId: fundAccount.contactRowId,
+        fundAccountRowId: fundAccount.id,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning();
+
+    await tx.insert(marketplacePayoutEvents).values({
+      payoutId: instruction.id,
+      eventType: "PAYOUT_CREATED",
+      previousStatus: null,
+      newStatus: "created",
+      source: "batch_dispatch",
+      providerReference: null,
+      actor: input.actor,
+      reason: "Payout instruction created from approved batch",
+      eventTimestamp: now,
       idempotencyKey: input.idempotencyKey,
+      createdAt: now,
+    });
+
+    // Ledger: reserved -> processing (money is now in flight).
+    await tx.insert(settlementLedgerEntries).values({
+      restaurantId: input.restaurantId,
+      entryType: "batch_process",
+      debitAccount: "reserved",
+      creditAccount: "processing",
       amountPaise: input.amountPaise,
       currency: "INR",
-      destinationReference: input.destinationReference,
-      status: "created",
+      referenceType: "payout",
+      referenceId: payoutReference,
+      balanceAfterPaise: null,
+      description: `Payout ${payoutReference} initiated for batch ${input.batchId}`,
+      idempotencyKey: `ledger:batch_process:${payoutReference}:${now.getTime()}`,
+      createdBy: input.actor,
+      sourceSystem: "marketplace",
       createdAt: now,
-      updatedAt: now,
-    })
-    .returning();
+    });
 
-  await db.insert(marketplacePayoutEvents).values({
-    payoutId: instruction.id,
-    eventType: "PAYOUT_CREATED",
-    previousStatus: null,
-    newStatus: "created",
-    source: "batch_dispatch",
-    providerReference: null,
-    actor: input.actor,
-    reason: "Payout instruction created from approved batch",
-    eventTimestamp: now,
-    idempotencyKey: input.idempotencyKey,
-    createdAt: now,
-  });
+    await tx.insert(financialAuditEvents).values({
+      restaurantId: input.restaurantId,
+      eventType: "PAYOUT_INSTRUCTION_CREATED",
+      entityType: "payout_instruction",
+      entityId: instruction.id.toString(),
+      previousValues: {},
+      newValues: {
+        payoutReference,
+        amountPaise: input.amountPaise,
+        destinationReference: input.destinationReference,
+        batchId: input.batchId,
+      },
+      actor: input.actor,
+      reason: "Payout instruction created from approved batch",
+      sourceSystem: "marketplace",
+      createdAt: now,
+    });
 
-  // Ledger: reserved -> processing (money is now in flight).
-  await db.insert(settlementLedgerEntries).values({
-    restaurantId: input.restaurantId,
-    entryType: "batch_process",
-    debitAccount: "reserved",
-    creditAccount: "processing",
-    amountPaise: input.amountPaise,
-    currency: "INR",
-    referenceType: "payout",
-    referenceId: payoutReference,
-    balanceAfterPaise: null,
-    description: `Payout ${payoutReference} initiated for batch ${input.batchId}`,
-    idempotencyKey: `ledger:batch_process:${payoutReference}:${now.getTime()}`,
-    createdBy: input.actor,
-    sourceSystem: "marketplace",
-    createdAt: now,
-  });
-
-  await db.insert(financialAuditEvents).values({
-    restaurantId: input.restaurantId,
-    eventType: "PAYOUT_INSTRUCTION_CREATED",
-    entityType: "payout_instruction",
-    entityId: instruction.id.toString(),
-    previousValues: {},
-    newValues: {
+    return {
       payoutReference,
-      amountPaise: input.amountPaise,
-      destinationReference: input.destinationReference,
-      batchId: input.batchId,
-    },
-    actor: input.actor,
-    reason: "Payout instruction created from approved batch",
-    sourceSystem: "marketplace",
-    createdAt: now,
+      idempotencyKey: input.idempotencyKey,
+      status: "created",
+    };
   });
-
-  return {
-    payoutReference,
-    idempotencyKey: input.idempotencyKey,
-    status: "created",
-  };
 }
 
 /**
@@ -159,9 +273,6 @@ export async function initiatePayoutTransfer(input: {
   idempotencyKey: string;
   actor: string;
 }): Promise<DispatchResult> {
-  const creds = razorpayCreds();
-  const now = new Date();
-
   const [instruction] = await db
     .select()
     .from(marketplacePayoutInstructions)
@@ -178,118 +289,12 @@ export async function initiatePayoutTransfer(input: {
     };
   }
 
-  let providerPayoutId: string | null = null;
-  let providerStatus = "created";
-
-  if (creds) {
-    // Razorpay payouts: fund a transfer to a beneficiary. The destinationReference
-    // is expected to be a registered Razorpay beneficiary id or UPI handle.
-    try {
-      const res = await fetch(`${RAZORPAY_API}/payouts`, {
-        method: "POST",
-        headers: {
-          Authorization: razorpayAuth(creds.keyId, creds.keySecret),
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
-        body: JSON.stringify({
-          account_number: null, // destinationReference carries the beneficiary
-          amount: input.amountPaise, // paise
-          currency: "INR",
-          mode: "UPI", // payout mode; destinationReference holds the UPI/VPA
-          purpose: "payout",
-          reference: input.idempotencyKey,
-          narration: `Savour payout ${input.payoutReference}`,
-          utp: null,
-          vpa: input.destinationReference.includes("@") ? input.destinationReference : undefined,
-        }),
-      });
-      if (res.ok) {
-        const data = (await res.json()) as {
-          id?: string; status?: string; utr?: string;
-        };
-        providerPayoutId = typeof data.id === "string" && data.id ? data.id : null;
-        providerStatus = typeof data.status === "string" ? data.status : "processing";
-        // Razorpay payout response may include a bank UTR directly. The provider payout
-        // id is never a bank UTR; recordPayoutStatus finalizes the paid path idempotently.
-        const bankUtr = typeof data.utr === "string" && isBankUtr(data.utr) ? data.utr.trim() : null;
-        if (bankUtr) {
-          if (providerPayoutId) {
-            await db
-              .update(marketplacePayoutInstructions)
-              .set({ providerPayoutId, updatedAt: now })
-              .where(eq(marketplacePayoutInstructions.id, instruction.id));
-          }
-          await recordPayoutStatus({
-            payoutReference: input.payoutReference,
-            previousStatus: instruction.status,
-            newStatus: "paid",
-            source: "provider_response",
-            providerReference: providerPayoutId ?? undefined,
-            bankUtr,
-            actor: input.actor,
-            reason: "UTR returned in provider payout response",
-            idempotencyKey: `${input.idempotencyKey}:provider_paid`,
-          });
-          return {
-            payoutReference: instruction.payoutReference,
-            idempotencyKey: instruction.idempotencyKey,
-            status: "paid",
-          };
-        }
-      }
-    } catch {
-      // Provider unreachable — leave instruction in "created"; reconciliation surfaces it.
-    }
-  }
-
-  // No provider configured or provider call failed: record intent only.
-  const updates: Record<string, unknown> = {
-    status: providerStatus,
-    updatedAt: now,
-  };
-  if (providerPayoutId) updates.providerPayoutId = providerPayoutId;
-  if (providerStatus === "processing") updates.initiatedAt = now;
-
-  await db
-    .update(marketplacePayoutInstructions)
-    .set(updates)
-    .where(eq(marketplacePayoutInstructions.id, instruction.id));
-
-  await db.insert(marketplacePayoutEvents).values({
-    payoutId: instruction.id,
-    eventType: "PAYOUT_TRANSFER_INITIATED",
-    previousStatus: instruction.status,
-    newStatus: providerStatus,
-    source: creds ? "provider_api" : "intent_only",
-    providerReference: providerPayoutId ?? null,
-    actor: input.actor,
-    reason: creds
-      ? "Transfer initiated with Razorpay payouts API"
-      : "Razorpay not configured; intent recorded only",
-    idempotencyKey: input.idempotencyKey,
-    eventTimestamp: now,
-    createdAt: now,
-  });
-
-  await db.insert(financialAuditEvents).values({
-    restaurantId: input.restaurantId,
-    eventType: "PAYOUT_TRANSFER_INITIATED",
-    entityType: "payout_instruction",
-    entityId: instruction.id.toString(),
-    previousValues: { status: instruction.status },
-    newValues: { status: providerStatus, providerPayoutId },
-    actor: input.actor,
-    reason: "Transfer initiated for payout instruction",
-    sourceSystem: "marketplace",
-    createdAt: now,
-  });
-
-  return {
-    payoutReference: instruction.payoutReference,
-    idempotencyKey: instruction.idempotencyKey,
-    status: providerStatus,
-  };
+  // Legacy Razorpay Payouts transfers are disabled pending RazorpayX
+  // beneficiary-bound integration. New transfer attempts are rejected before
+  // any provider HTTP request is made.
+  throw new Error(
+    "Legacy Razorpay Payouts transfers are disabled pending RazorpayX beneficiary-bound integration.",
+  );
 }
 
 /**
@@ -567,7 +572,6 @@ export async function retryPayout(input: {
   payoutReference: string;
   restaurantId: number;
   amountPaise: number;
-  destinationReference: string;
   idempotencyKey: string;
   actor: string;
 }): Promise<DispatchResult> {
@@ -577,6 +581,9 @@ export async function retryPayout(input: {
     .where(eq(marketplacePayoutInstructions.payoutReference, input.payoutReference))
     .limit(1);
   if (!instruction) throw new Error(`Payout instruction ${input.payoutReference} not found.`);
+  if (instruction.restaurantId !== input.restaurantId) throw new Error("Payout instruction restaurant mismatch.");
+  if (instruction.amountPaise !== input.amountPaise) throw new Error("Payout instruction amount mismatch.");
+  if (!instruction.destinationReference) throw new Error("Payout instruction has no saved destination reference.");
   if (instruction.status !== "failed") {
     throw new Error(`Only failed payouts can be retried (current: ${instruction.status}).`);
   }
@@ -585,7 +592,7 @@ export async function retryPayout(input: {
     payoutReference: input.payoutReference,
     restaurantId: input.restaurantId,
     amountPaise: input.amountPaise,
-    destinationReference: input.destinationReference,
+    destinationReference: instruction.destinationReference,
     idempotencyKey: input.idempotencyKey,
     actor: input.actor,
   });

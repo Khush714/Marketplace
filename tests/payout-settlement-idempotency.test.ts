@@ -367,3 +367,28 @@ test("batch execution queues payout without provider transfer or premature proce
   assert.doesNotMatch(execute, /update\(merchantPayoutBatches\)/);
   assert.doesNotMatch(execute, /settlementLedgerEntries/);
 });
+
+test("batch execution uses the payout account belonging to the batch restaurant", () => {
+  const route = read("src/app/api/admin/payout-batches/[id]/execute/route.ts").replace(/\r\n/g, "\n");
+  assert.match(route, /getPayoutAccount\(batch\.restaurantId\)/);
+  assert.match(route, /payoutAccountReference:\s*payoutAccount\.reference/);
+  assert.doesNotMatch(route, /body\.destinationReference/);
+});
+
+test("payout retry cannot override the persisted destination or instruction details", () => {
+  const route = read("src/app/api/admin/payouts/[id]/retry/route.ts").replace(/\r\n/g, "\n");
+  const dispatcher = read("src/lib/payout-dispatcher.ts").replace(/\r\n/g, "\n");
+
+  assert.doesNotMatch(route, /body\.destinationReference/);
+  assert.doesNotMatch(route, /destinationReference,\s*idempotencyKey/);
+
+  const start = dispatcher.indexOf("export async function retryPayout(");
+  assert.notEqual(start, -1);
+  const retryBody = dispatcher.slice(start);
+
+  assert.doesNotMatch(retryBody, /destinationReference:\s*string/);
+  assert.match(retryBody, /instruction\.restaurantId !== input\.restaurantId/);
+  assert.match(retryBody, /instruction\.amountPaise !== input\.amountPaise/);
+  assert.match(retryBody, /destinationReference:\s*instruction\.destinationReference/);
+  assert.doesNotMatch(retryBody, /destinationReference:\s*input\.destinationReference/);
+});

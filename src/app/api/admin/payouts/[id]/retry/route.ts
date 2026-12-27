@@ -21,17 +21,12 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
   if (!parsed.ok) return parsed.response;
 
   const body = parsed.body as Record<string, unknown>;
-  const destinationReference = typeof body.destinationReference === "string" ? body.destinationReference : "";
   const idempotencyKey = typeof body.idempotencyKey === "string" && body.idempotencyKey ? body.idempotencyKey : `retry_${id}`;
-  const actor = typeof body.actor === "string" ? body.actor : "ops";
-
-  if (!destinationReference) {
-    return NextResponse.json({ ok: false, error: "destinationReference is required." }, { status: 400, headers: { "Cache-Control": "no-store" } });
-  }
+  const actor = "ops";
 
   // Resolve restaurantId from the instruction.
   const [instruction] = await db
-    .select({ restaurantId: marketplacePayoutInstructions.restaurantId, status: marketplacePayoutInstructions.status, amountPaise: marketplacePayoutInstructions.amountPaise, destinationReference: marketplacePayoutInstructions.destinationReference })
+    .select({ restaurantId: marketplacePayoutInstructions.restaurantId, amountPaise: marketplacePayoutInstructions.amountPaise })
     .from(marketplacePayoutInstructions)
     .where(eq(marketplacePayoutInstructions.payoutReference, id))
     .limit(1);
@@ -44,7 +39,6 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
       payoutReference: id,
       restaurantId: instruction.restaurantId,
       amountPaise: instruction.amountPaise,
-      destinationReference,
       idempotencyKey,
       actor,
     });
