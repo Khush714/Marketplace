@@ -721,8 +721,7 @@ BEGIN
   IF NEW.destination_encryption_key_version IS DISTINCT FROM fa_record.destination_encryption_key_version THEN
     RAISE EXCEPTION 'destination_encryption_key_version mismatch';
   END IF;
-  IF NEW.payout_mode IS DISTINCT FROM
-     CASE WHEN fa_record.account_type = 'vpa' THEN 'UPI' ELSE fa_record.bank_payout_mode END THEN
+  IF NEW.payout_mode IS DISTINCT FROM (CASE WHEN fa_record.account_type = 'vpa' THEN 'UPI' ELSE fa_record.bank_payout_mode END) THEN
     RAISE EXCEPTION 'payout_mode mismatch';
   END IF;
 
