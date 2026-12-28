@@ -1737,7 +1737,7 @@ export const merchantPayoutRazorpayxFundAccounts = pgTable(
     boundAt: timestamp("bound_at", { withTimezone: true }),
   },
   (t) => [
-    uniqueIndex("mpx_fund_accounts_restaurant_id_id_contact_row_id_unique").on(t.restaurantId, t.id, t.contactRowId),
+    unique("mpx_fund_accounts_restaurant_id_id_contact_row_id_unique").on(t.restaurantId, t.id, t.contactRowId),
     uniqueIndex("mpx_fund_accounts_destination_contact_unique").on(t.provider, t.restaurantId, t.payoutAccountReference, t.destinationVersion, t.contactRowId),
     uniqueIndex("merchant_payout_razorpayx_fund_accounts_local_request_unique").on(t.provider, t.localRequestId),
     uniqueIndex("merchant_payout_razorpayx_fund_accounts_fund_account_id_unique").on(t.provider, t.fundAccountId).where(sql`${t.fundAccountId} IS NOT NULL`),
