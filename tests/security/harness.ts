@@ -473,6 +473,10 @@ export async function resetAndSeed(): Promise<void> {
        disable trigger merchant_payout_razorpayx_reconciliation_evidence_truncate_append_only`,
     );
     await c.query(
+      `alter table public.merchant_payout_razorpayx_contact_audit
+       disable trigger trigger_reject_contact_audit_truncate`,
+    );
+    await c.query(
       `truncate table
          restaurants, restaurant_sessions, connection_codes, connections,
          integration_sessions, orders, marketplace_payments,
@@ -483,6 +487,10 @@ export async function resetAndSeed(): Promise<void> {
     await c.query(
       `alter table public.merchant_payout_razorpayx_reconciliation_evidence
        enable trigger merchant_payout_razorpayx_reconciliation_evidence_truncate_append_only`,
+    );
+    await c.query(
+      `alter table public.merchant_payout_razorpayx_contact_audit
+       enable trigger trigger_reject_contact_audit_truncate`,
     );
     await c.query("COMMIT");
   } catch (error) {
