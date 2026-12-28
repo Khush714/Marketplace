@@ -148,7 +148,7 @@ CREATE INDEX IF NOT EXISTS merchant_payout_razorpayx_contact_reservations_restau
 -- 3. merchant_payout_razorpayx_contacts: immutable provider contact identity versions
 -- =====================================================================
 
-CREATE TABLE public.merchant_payout_razorpayx_contacts (
+CREATE TABLE IF NOT EXISTS public.merchant_payout_razorpayx_contacts (
   id serial PRIMARY KEY,
   restaurant_id integer NOT NULL REFERENCES public.restaurants(id) ON DELETE RESTRICT,
   payout_account_id integer NOT NULL REFERENCES public.merchant_payout_accounts(id) ON DELETE RESTRICT,
@@ -212,7 +212,7 @@ CREATE INDEX IF NOT EXISTS merchant_payout_razorpayx_contacts_payout_account_idx
 -- 4. merchant_payout_razorpayx_contact_audit: append-only audit events
 -- =====================================================================
 
-CREATE TABLE public.merchant_payout_razorpayx_contact_audit (
+CREATE TABLE IF NOT EXISTS public.merchant_payout_razorpayx_contact_audit (
   id serial PRIMARY KEY,
   contact_id integer NOT NULL,
   restaurant_id integer NOT NULL,
@@ -241,7 +241,7 @@ CREATE INDEX IF NOT EXISTS merchant_payout_razorpayx_contact_audit_restaurant_id
 -- 5. merchant_payout_razorpayx_fund_accounts: encrypted destination snapshot
 -- =====================================================================
 
-CREATE TABLE public.merchant_payout_razorpayx_fund_accounts (
+CREATE TABLE IF NOT EXISTS public.merchant_payout_razorpayx_fund_accounts (
   id serial PRIMARY KEY,
   restaurant_id integer NOT NULL REFERENCES public.restaurants(id) ON DELETE RESTRICT,
   payout_account_id integer NOT NULL REFERENCES public.merchant_payout_accounts(id) ON DELETE RESTRICT,
@@ -342,7 +342,7 @@ CREATE INDEX IF NOT EXISTS merchant_payout_razorpayx_fund_accounts_contact_row_i
 -- 6. merchant_payout_razorpayx_fund_account_reservations: durable pre-provider request record for fund accounts
 -- =====================================================================
 
-CREATE TABLE public.merchant_payout_razorpayx_fund_account_reservations (
+CREATE TABLE IF NOT EXISTS public.merchant_payout_razorpayx_fund_account_reservations (
   id serial PRIMARY KEY,
   restaurant_id integer NOT NULL REFERENCES public.restaurants(id) ON DELETE RESTRICT,
   payout_account_id integer NOT NULL REFERENCES public.merchant_payout_accounts(id) ON DELETE RESTRICT,
@@ -473,18 +473,36 @@ CREATE UNIQUE INDEX IF NOT EXISTS marketplace_payout_instructions_restaurant_id_
   ON public.marketplace_payout_instructions (restaurant_id, id);
 
 -- Composite FK: instruction(restaurant_id, fund_account_row_id, contact_row_id) -> fund_accounts(restaurant_id, id, contact_row_id)
-ALTER TABLE public.marketplace_payout_instructions
-  ADD CONSTRAINT mpx_instructions_fund_account_contact_fk
-  FOREIGN KEY (restaurant_id, fund_account_row_id, contact_row_id)
-  REFERENCES public.merchant_payout_razorpayx_fund_accounts (restaurant_id, id, contact_row_id)
-  ON DELETE RESTRICT;
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'mpx_instructions_fund_account_contact_fk'
+      AND conrelid = 'public.marketplace_payout_instructions'::regclass
+  ) THEN
+    ALTER TABLE public.marketplace_payout_instructions
+      ADD CONSTRAINT mpx_instructions_fund_account_contact_fk
+      FOREIGN KEY (restaurant_id, fund_account_row_id, contact_row_id)
+      REFERENCES public.merchant_payout_razorpayx_fund_accounts (restaurant_id, id, contact_row_id)
+      ON DELETE RESTRICT;
+  END IF;
+END $$;
 
 -- Same-restaurant contact validation FK
-ALTER TABLE public.marketplace_payout_instructions
-  ADD CONSTRAINT mpx_instructions_contact_restaurant_fk
-  FOREIGN KEY (restaurant_id, contact_row_id)
-  REFERENCES public.merchant_payout_razorpayx_contacts (restaurant_id, id)
-  ON DELETE RESTRICT;
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'mpx_instructions_contact_restaurant_fk'
+      AND conrelid = 'public.marketplace_payout_instructions'::regclass
+  ) THEN
+    ALTER TABLE public.marketplace_payout_instructions
+      ADD CONSTRAINT mpx_instructions_contact_restaurant_fk
+      FOREIGN KEY (restaurant_id, contact_row_id)
+      REFERENCES public.merchant_payout_razorpayx_contacts (restaurant_id, id)
+      ON DELETE RESTRICT;
+  END IF;
+END $$;
 
 -- =====================================================================
 -- 7. Trigger functions and triggers
