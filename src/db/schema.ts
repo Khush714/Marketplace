@@ -1604,7 +1604,7 @@ export const merchantPayoutRazorpayxContactReservations = pgTable(
     resolutionEvidence: text("resolution_evidence"),
   },
   (t) => [
-    unique("merchant_payout_razorpayx_contact_reservations_restaurant_id_id_unique").on(t.restaurantId, t.id),
+    unique("mpx_contact_reservations_restaurant_id_id_uq").on(t.restaurantId, t.id),
     uniqueIndex("merchant_payout_razorpayx_contact_reservations_local_request_unique").on(t.provider, t.localRequestId),
     uniqueIndex("merchant_payout_razorpayx_contact_reservations_active_unique").on(t.provider, t.restaurantId).where(sql`${t.status} IN ('pending', 'reconciliation_required')`),
     index("merchant_payout_razorpayx_contact_reservations_restaurant_status_idx").on(t.restaurantId, t.provider, t.status),
@@ -1806,7 +1806,7 @@ export const merchantPayoutRazorpayxFundAccountReservations = pgTable(
     uniqueIndex("merchant_payout_razorpayx_fund_account_reservations_local_request_unique").on(t.provider, t.localRequestId),
     uniqueIndex("merchant_payout_razorpayx_fund_account_reservations_active_unique").on(t.provider, t.restaurantId, t.payoutAccountId).where(sql`${t.status} IN ('pending', 'reconciliation_required')`),
     index("merchant_payout_razorpayx_fund_account_reservations_restaurant_status_idx").on(t.restaurantId, t.provider, t.status),
-    unique("merchant_payout_razorpayx_fund_account_reservations_restaurant_id_id_unique").on(t.restaurantId, t.id),
+    unique("mpx_fa_reservations_restaurant_id_id_uq").on(t.restaurantId, t.id),
     check("merchant_payout_razorpayx_fund_account_reservations_provider_check", sql`${t.provider} = 'razorpayx'`),
     check("merchant_payout_razorpayx_fund_account_reservations_status_check", sql`${t.status} IN ('pending', 'bound', 'failed', 'reconciliation_required')`),
     check("mpx_fund_account_reservations_destination_version_check", sql`${t.destinationVersion} >= 1`),

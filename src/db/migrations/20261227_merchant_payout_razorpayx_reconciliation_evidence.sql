@@ -36,7 +36,7 @@ CREATE INDEX IF NOT EXISTS merchant_payout_razorpayx_reconciliation_evidence_con
 CREATE INDEX IF NOT EXISTS merchant_payout_razorpayx_reconciliation_evidence_fund_account_reservation_idx
   ON public.merchant_payout_razorpayx_reconciliation_evidence (fund_account_reservation_id);
 
-CREATE UNIQUE INDEX IF NOT EXISTS merchant_payout_razorpayx_fund_account_reservations_restaurant_id_id_unique
+CREATE UNIQUE INDEX IF NOT EXISTS mpx_fa_reservations_restaurant_id_id_uq
   ON public.merchant_payout_razorpayx_fund_account_reservations(restaurant_id, id);
 
 -- Append-only: UPDATE and DELETE are not permitted.

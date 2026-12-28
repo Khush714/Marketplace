@@ -131,7 +131,7 @@ CREATE TABLE IF NOT EXISTS public.merchant_payout_razorpayx_contact_reservations
     ON DELETE RESTRICT
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS merchant_payout_razorpayx_contact_reservations_restaurant_id_id_unique
+CREATE UNIQUE INDEX IF NOT EXISTS mpx_contact_reservations_restaurant_id_id_uq
   ON public.merchant_payout_razorpayx_contact_reservations (restaurant_id, id);
 
 CREATE UNIQUE INDEX IF NOT EXISTS merchant_payout_razorpayx_contact_reservations_local_request_unique
