@@ -263,7 +263,15 @@ async function main() {
           await client.query("rollback").catch(() => {});
           console.log("FAILED");
           // Stop at the first failure: later migrations may depend on this one.
-          fail(`${m.name}: ${e.message}`);
+          const details = [
+            e.message,
+            e.position ? `position=${e.position}` : null,
+            e.internalPosition ? `internalPosition=${e.internalPosition}` : null,
+            e.internalQuery ? `internalQuery=${e.internalQuery}` : null,
+            e.where ? `where=${e.where}` : null,
+            e.code ? `code=${e.code}` : null,
+          ].filter(Boolean).join("\n");
+          fail(`${m.name}: ${details}`);
         }
       }
     } finally {

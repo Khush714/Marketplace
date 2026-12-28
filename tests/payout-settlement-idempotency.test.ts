@@ -333,3 +333,62 @@ test("existing-batch idempotency and conflict recovery are preserved", () => {
   assert.match(body, /exclusions: conflictExclusions/);
   assert.match(body, /exclusions: \[\]/);
 });
+
+test("merchant payout batches have one instruction enforced by schema and fail-closed migration", () => {
+  const indexName = "marketplace_payout_instructions_batch_unique";
+  const schema = read("src/db/schema.ts");
+  const migration = read("src/db/migrations/20261226_merchant_payout_instruction_batch_unique.sql");
+
+  assert.equal(schema.split(indexName).length - 1, 1);
+  assert.match(schema, /uniqueIndex\("marketplace_payout_instructions_batch_unique"\)\.on\(t\.batchId\)\.where\(sql`\$\{t\.batchId\} IS NOT NULL`\)/);
+  assert.match(migration, /GROUP BY batch_id\s+HAVING COUNT\(\*\) > 1/);
+  assert.match(migration, /RAISE EXCEPTION/);
+  assert.match(migration, /CREATE UNIQUE INDEX IF NOT EXISTS marketplace_payout_instructions_batch_unique/);
+  assert.match(migration, /WHERE batch_id IS NOT NULL/);
+});
+
+test("batch execution queues payout without provider transfer or premature processing", () => {
+  const service = read("src/lib/batch-approval-service.ts").replace(/\r\n/g, "\n");
+  const start = service.indexOf("export async function executeBatch(");
+  const end = service.indexOf("/**\n * Cancel a batch", start);
+  assert.ok(start >= 0 && end > start, "executeBatch function boundaries must exist");
+
+  const execute = service.slice(start, end);
+
+  assert.match(execute, /jobType:\s*"PAYOUT_TRANSFER_REQUESTED"/);
+  assert.match(execute, /status:\s*"PENDING"/);
+  assert.match(execute, /eventType:\s*"BATCH_EXECUTION_QUEUED"/);
+  assert.match(execute, /status:\s*"queued"/);
+  assert.match(execute, /Only approved batches can be queued/);
+  assert.match(execute, /\.for\("update"\)/);
+
+  assert.doesNotMatch(execute, /initiatePayoutTransfer|dispatchPayout/);
+  assert.doesNotMatch(execute, /BATCH_PROCESSING|BATCH_EXECUTED/);
+  assert.doesNotMatch(execute, /update\(merchantPayoutBatches\)/);
+  assert.doesNotMatch(execute, /settlementLedgerEntries/);
+});
+
+test("batch execution uses the payout account belonging to the batch restaurant", () => {
+  const route = read("src/app/api/admin/payout-batches/[id]/execute/route.ts").replace(/\r\n/g, "\n");
+  assert.match(route, /getPayoutAccount\(batch\.restaurantId\)/);
+  assert.match(route, /payoutAccountReference:\s*payoutAccount\.reference/);
+  assert.doesNotMatch(route, /body\.destinationReference/);
+});
+
+test("payout retry cannot override the persisted destination or instruction details", () => {
+  const route = read("src/app/api/admin/payouts/[id]/retry/route.ts").replace(/\r\n/g, "\n");
+  const dispatcher = read("src/lib/payout-dispatcher.ts").replace(/\r\n/g, "\n");
+
+  assert.doesNotMatch(route, /body\.destinationReference/);
+  assert.doesNotMatch(route, /destinationReference,\s*idempotencyKey/);
+
+  const start = dispatcher.indexOf("export async function retryPayout(");
+  assert.notEqual(start, -1);
+  const retryBody = dispatcher.slice(start);
+
+  assert.doesNotMatch(retryBody, /destinationReference:\s*string/);
+  assert.match(retryBody, /instruction\.restaurantId !== input\.restaurantId/);
+  assert.match(retryBody, /instruction\.amountPaise !== input\.amountPaise/);
+  assert.match(retryBody, /destinationReference:\s*instruction\.destinationReference/);
+  assert.doesNotMatch(retryBody, /destinationReference:\s*input\.destinationReference/);
+});

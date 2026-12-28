@@ -9,19 +9,15 @@ import {
   marketplacePayoutInstructions,
   merchantPayoutOutbox,
   merchantPayoutEvents,
-  settlementLedgerEntries,
   financialAuditEvents,
-  restaurants,
 } from "@/db/schema";
 import {
   assertPayoutBatchTransition,
   buildPayoutPreview,
-  isPaidBatchStatus,
   normalizePayoutBatchStatus,
   type PayoutBatchStatus,
   type PayoutSourceType,
 } from "@/lib/payout-core";
-import { dispatchPayout, initiatePayoutTransfer } from "@/lib/payout-dispatcher";
 
 /**
  * Batch approval and execution service.
@@ -45,7 +41,7 @@ export type BatchApprovalResult = {
 };
 
 export type BatchExecutionResult = {
-  payoutReference: string;
+  outboxEventId: string;
   idempotencyKey: string;
   status: string;
   amountPaise: number;
@@ -285,7 +281,7 @@ export async function approveBatch(input: {
 export async function executeBatch(input: {
   batchId: string;
   restaurantId: number;
-  destinationReference: string;
+  payoutAccountReference: string;
   idempotencyKey: string;
   actor: string;
 }): Promise<BatchExecutionResult> {
@@ -297,88 +293,76 @@ export async function executeBatch(input: {
         eq(merchantPayoutBatches.id, input.batchId),
         eq(merchantPayoutBatches.restaurantId, input.restaurantId),
       ))
-      .limit(1);
+      .limit(1)
+      .for("update");
+
     if (!batch) throw new Error(`Batch ${input.batchId} not found.`);
 
     const currentStatus = normalizePayoutBatchStatus(batch.status);
-    assertPayoutBatchTransition(currentStatus, "PROCESSING");
+    if (currentStatus !== "APPROVED") {
+      throw new Error("Only approved batches can be queued for payout execution.");
+    }
 
-    // Check for an existing instruction for this batch.
     const [existingInstruction] = await tx
-      .select()
+      .select({ id: marketplacePayoutInstructions.id })
       .from(marketplacePayoutInstructions)
       .where(eq(marketplacePayoutInstructions.batchId, batch.id))
       .limit(1);
 
-    let result: { payoutReference: string; idempotencyKey: string; status: string };
-
     if (existingInstruction) {
-      // Instruction exists: if already processing/paid, return it.
-      if (isPaidBatchStatus(existingInstruction.status as any) || existingInstruction.status === "processing") {
-        result = {
-          payoutReference: existingInstruction.payoutReference,
-          idempotencyKey: existingInstruction.idempotencyKey,
-          status: existingInstruction.status,
-        };
-      } else {
-        // Retry a failed instruction.
-        result = await initiatePayoutTransfer({
-          payoutReference: existingInstruction.payoutReference,
-          restaurantId: input.restaurantId,
-          amountPaise: existingInstruction.amountPaise,
-          destinationReference: input.destinationReference,
-          idempotencyKey: input.idempotencyKey,
-          actor: input.actor,
-        });
-      }
-    } else {
-      // Dispatch a new instruction, then initiate transfer.
-      const dispatched = await dispatchPayout({
-        batchId: batch.id,
-        restaurantId: input.restaurantId,
-        amountPaise: batch.netCents,
-        destinationReference: input.destinationReference,
-        idempotencyKey: input.idempotencyKey,
-        actor: input.actor,
-      });
-      result = await initiatePayoutTransfer({
-        payoutReference: dispatched.payoutReference,
-        restaurantId: input.restaurantId,
-        amountPaise: batch.netCents,
-        destinationReference: input.destinationReference,
-        idempotencyKey: dispatched.idempotencyKey,
-        actor: input.actor,
-      });
+      throw new Error("An existing payout instruction requires reconciliation before execution can be queued.");
     }
 
-    // Advance batch to PROCESSING.
-    const now = new Date();
-    const [processing] = await tx
-      .update(merchantPayoutBatches)
-      .set({ status: "PROCESSING", updatedAt: now })
-      .where(and(
-        eq(merchantPayoutBatches.id, batch.id),
-        eq(merchantPayoutBatches.status, "APPROVED"),
-      ))
-      .returning();
+    const eventId = `payout_batch:${batch.reference}:execute`;
+    const [existingJob] = await tx
+      .select()
+      .from(merchantPayoutOutbox)
+      .where(eq(merchantPayoutOutbox.eventId, eventId))
+      .limit(1);
 
-    if (!processing) {
-      // Batch may have been moved concurrently; return the instruction result.
+    if (existingJob) {
+      if (existingJob.jobType !== "PAYOUT_TRANSFER_REQUESTED") {
+        throw new Error("An incompatible payout outbox job already exists for this batch.");
+      }
+      const payload = existingJob.payload as Record<string, unknown>;
       return {
-        payoutReference: result.payoutReference,
-        idempotencyKey: result.idempotencyKey,
-        status: result.status,
+        outboxEventId: eventId,
+        idempotencyKey: typeof payload.idempotencyKey === "string"
+          ? payload.idempotencyKey
+          : input.idempotencyKey,
+        status: "queued",
         amountPaise: batch.netCents,
       };
     }
 
+    const now = new Date();
+    await tx.insert(merchantPayoutOutbox).values({
+      restaurantId: input.restaurantId,
+      batchId: batch.id,
+      eventId,
+      jobType: "PAYOUT_TRANSFER_REQUESTED",
+      status: "PENDING",
+      attempts: 0,
+      nextAttemptAt: now,
+      payload: {
+        reference: batch.reference,
+        checksum: batch.checksum,
+        amountPaise: batch.netCents,
+        payoutAccountReference: input.payoutAccountReference,
+        idempotencyKey: input.idempotencyKey,
+        actor: input.actor,
+      },
+      createdAt: now,
+      updatedAt: now,
+    });
+
     await tx.insert(merchantPayoutEvents).values({
       restaurantId: input.restaurantId,
       batchId: batch.id,
-      eventType: "BATCH_PROCESSING",
+      eventType: "BATCH_EXECUTION_QUEUED",
       detail: {
         reference: batch.reference,
-        payoutReference: result.payoutReference,
+        eventId,
         amountPaise: batch.netCents,
         actor: input.actor,
       },
@@ -387,30 +371,29 @@ export async function executeBatch(input: {
 
     await tx.insert(financialAuditEvents).values({
       restaurantId: input.restaurantId,
-      eventType: "BATCH_EXECUTED",
+      eventType: "BATCH_EXECUTION_QUEUED",
       entityType: "payout_batch",
       entityId: batch.id,
-      previousValues: { status: "APPROVED" },
+      previousValues: { status: currentStatus },
       newValues: {
-        status: "PROCESSING",
-        payoutReference: result.payoutReference,
+        status: currentStatus,
+        outboxEventId: eventId,
         amountPaise: batch.netCents,
       },
       actor: input.actor,
-      reason: "Payout transfer initiated for approved batch",
+      reason: "Payout execution queued; no provider transfer initiated",
       sourceSystem: "marketplace",
       createdAt: now,
     });
 
     return {
-      payoutReference: result.payoutReference,
-      idempotencyKey: result.idempotencyKey,
-      status: result.status,
+      outboxEventId: eventId,
+      idempotencyKey: input.idempotencyKey,
+      status: "queued",
       amountPaise: batch.netCents,
     };
   });
 }
-
 /**
  * Cancel a batch. Only DRAFT/VALIDATED/FROZEN/APPROVED batches can be
  * cancelled. PROCESSING/PAID/FAILED cannot be cancelled through this path.
