@@ -1,4 +1,4 @@
-﻿-- Each merchant payout batch must have at most one payout instruction.
+-- Each merchant payout batch must have at most one payout instruction.
 -- Fail closed if historical duplicates exist; never delete financial records.
 DO $$
 BEGIN
