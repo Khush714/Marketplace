@@ -466,14 +466,29 @@ export async function seedConnection(o: {
 /** Wipe and rebuild the fixture set, including a fresh pair of partner sessions. */
 export async function resetAndSeed(): Promise<void> {
   const c = client();
-  await c.query(
-    `truncate table
-       restaurants, restaurant_sessions, connection_codes, connections,
-       integration_sessions, orders, marketplace_payments,
-       marketplace_payment_events, customer_sessions,
-       support_threads, support_messages
-     restart identity cascade`,
-  );
+  await c.query("BEGIN");
+  try {
+    await c.query(
+      `alter table public.merchant_payout_razorpayx_reconciliation_evidence
+       disable trigger merchant_payout_razorpayx_reconciliation_evidence_truncate_append_only`,
+    );
+    await c.query(
+      `truncate table
+         restaurants, restaurant_sessions, connection_codes, connections,
+         integration_sessions, orders, marketplace_payments,
+         marketplace_payment_events, customer_sessions,
+         support_threads, support_messages
+       restart identity cascade`,
+    );
+    await c.query(
+      `alter table public.merchant_payout_razorpayx_reconciliation_evidence
+       enable trigger merchant_payout_razorpayx_reconciliation_evidence_truncate_append_only`,
+    );
+    await c.query("COMMIT");
+  } catch (error) {
+    await c.query("ROLLBACK");
+    throw error;
+  }
   const alpha = await seedRestaurant({
     slug: "alpha-kitchen",
     name: "Alpha Kitchen",
