@@ -30,9 +30,12 @@ const originalLoad = Module._load;
 let mockServiceBehavior: "success" | "error" = "success";
 let mockServiceErrorMessage: string = "Service error";
 let capturedInput: any = null;
+let mockAuthenticate: any = async () => ({ kind: "ops-token" });
+let bodyParseCount = 0;
+let serviceCallCount = 0;
 
 // ---------------------------------------------------------------------------
-// Dynamic test setup: mock the selection service
+// Dynamic test setup: mock authentication, body parsing counter, and service
 // ---------------------------------------------------------------------------
 
 let postHandler: any;
@@ -42,9 +45,25 @@ test("setup: mock service module and capture arguments", async () => {
     if (request === "server-only") {
       return { __esModule: true, default: {} };
     }
+    if (request === "@/lib/ops-auth") {
+      return {
+        authenticateMerchantPayoutOps: async (req: any) => mockAuthenticate(req),
+      };
+    }
+    if (request === "@/lib/abuse") {
+      const realAbuse = originalLoad.apply(this, arguments);
+      return {
+        ...realAbuse,
+        readJsonBody: async (req: any) => {
+          bodyParseCount++;
+          return realAbuse.readJsonBody(req);
+        },
+      };
+    }
     if (request === "@/lib/razorpayx-payouts-service") {
       return {
         selectRazorpayXFundAccount: async (input: any) => {
+          serviceCallCount++;
           capturedInput = input;
           if (mockServiceBehavior === "error") {
             throw new Error(mockServiceErrorMessage);
@@ -95,17 +114,21 @@ test("route exports only POST", () => {
   );
 });
 
-test("requireOpsToken runs before body parsing and service invocation", () => {
-  const requireOpsTokenIndex = ROUTE_SOURCE.indexOf("requireOpsToken(req)");
+test("authenticateMerchantPayoutOps runs before body parsing and service invocation", () => {
+  const authIndex = ROUTE_SOURCE.indexOf("authenticateMerchantPayoutOps(req)");
   const readJsonBodyIndex = ROUTE_SOURCE.indexOf("readJsonBody(req)");
   const selectCallIndex = ROUTE_SOURCE.indexOf("await selectRazorpayXFundAccount");
 
-  assert.ok(requireOpsTokenIndex !== -1, "requireOpsToken must be called");
+  assert.ok(authIndex !== -1, "authenticateMerchantPayoutOps must be called");
   assert.ok(readJsonBodyIndex !== -1, "readJsonBody must be called");
   assert.ok(selectCallIndex !== -1, "selectRazorpayXFundAccount call must be present");
   assert.ok(
-    requireOpsTokenIndex < readJsonBodyIndex,
+    authIndex < readJsonBodyIndex,
     "authentication must run before body parsing",
+  );
+  assert.ok(
+    authIndex < selectCallIndex,
+    "authentication must run before service invocation",
   );
   assert.ok(
     readJsonBodyIndex < selectCallIndex,
@@ -114,7 +137,7 @@ test("requireOpsToken runs before body parsing and service invocation", () => {
 });
 
 test("unauthorized response is returned unchanged", () => {
-  const deniedReturnIndex = ROUTE_SOURCE.indexOf("if (denied) return denied;");
+  const deniedReturnIndex = ROUTE_SOURCE.indexOf("if (principal instanceof Response) return principal;");
   assert.ok(
     deniedReturnIndex !== -1,
     "denial must be returned unchanged",
@@ -195,6 +218,9 @@ function resetMock() {
   mockServiceBehavior = "success";
   mockServiceErrorMessage = "Service error";
   capturedInput = null;
+  mockAuthenticate = async () => ({ kind: "ops-token" });
+  bodyParseCount = 0;
+  serviceCallCount = 0;
 }
 
 test("invalid restaurantId is rejected", async () => {
@@ -251,16 +277,86 @@ test("success response uses no-store", async () => {
 });
 
 test("error response uses no-store", async () => {
+  const sensitiveDetail = "Database connection failed: postgresql://user:secret@internal-host/private";
   mockServiceBehavior = "error";
-  mockServiceErrorMessage = "Restaurant 1 not found.";
+  mockServiceErrorMessage = sensitiveDetail;
   try {
     const result = await postHandler(makeRequest({ restaurantId: 1, fundAccountRowId: 5, reason: "test" }));
     assert.equal(result.status, 400);
     assert.equal(result.headers.get("cache-control"), "no-store");
-    const json = await result.json();
-    assert.equal(json.ok, false);
-    assert.ok(/Restaurant 1 not found/.test(json.error));
+    const bodyText = await result.text();
+    assert.deepEqual(JSON.parse(bodyText), { ok: false, error: "Fund account selection failed." });
+    assert.equal(bodyText.includes("secret"), false, "response body must not expose the password");
+    assert.equal(bodyText.includes("internal-host"), false, "response body must not expose the host");
+    assert.equal(bodyText.includes("postgresql://"), false, "response body must not expose the connection string");
   } finally {
     resetMock();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Dynamic tests: authentication principals
+// ---------------------------------------------------------------------------
+
+test("unauthenticated request returns the auth response unchanged without parsing body or calling service", async () => {
+  resetMock();
+  const unauthorized = Response.json({ ok: false, error: "unauthorized" }, { status: 401 });
+  mockAuthenticate = async () => unauthorized;
+
+  const req = makeRequest({ restaurantId: 1, fundAccountRowId: 5, reason: "test" });
+  const result = await postHandler(req);
+
+  assert.strictEqual(result, unauthorized);
+  assert.equal(bodyParseCount, 0);
+  assert.equal(serviceCallCount, 0);
+  assert.equal(req.bodyUsed, false);
+});
+
+test("owner-key principal uses authenticated restaurantId instead of forged body restaurantId", async () => {
+  resetMock();
+  mockAuthenticate = async () => ({ kind: "owner-key", restaurantId: 99 });
+
+  const result = await postHandler(makeRequest({ restaurantId: 1, fundAccountRowId: 5, reason: "test" }));
+
+  assert.equal(result.status, 200);
+  assert.equal(capturedInput.restaurantId, 99);
+  assert.equal(capturedInput.fundAccountRowId, 5);
+  assert.equal(capturedInput.actor, "ops");
+  assert.equal(capturedInput.reason, "test");
+});
+
+test("ops-token principal accepts a valid positive safe-integer restaurantId from the body", async () => {
+  resetMock();
+  mockAuthenticate = async () => ({ kind: "ops-token" });
+
+  const result = await postHandler(makeRequest({ restaurantId: 42, fundAccountRowId: 7, reason: "test" }));
+
+  assert.equal(result.status, 200);
+  assert.equal(capturedInput.restaurantId, 42);
+});
+
+test("ops-token principal rejects missing, invalid, and unsafe-integer restaurantId without calling service", async () => {
+  const invalidBodies: Record<string, unknown>[] = [
+    { fundAccountRowId: 5, reason: "test" },
+    { restaurantId: null, fundAccountRowId: 5, reason: "test" },
+    { restaurantId: "42", fundAccountRowId: 5, reason: "test" },
+    { restaurantId: 0, fundAccountRowId: 5, reason: "test" },
+    { restaurantId: -1, fundAccountRowId: 5, reason: "test" },
+    { restaurantId: 1.5, fundAccountRowId: 5, reason: "test" },
+    { restaurantId: Number.MAX_SAFE_INTEGER + 1, fundAccountRowId: 5, reason: "test" },
+    { restaurantId: Number.MIN_SAFE_INTEGER - 1, fundAccountRowId: 5, reason: "test" },
+  ];
+
+  for (const body of invalidBodies) {
+    resetMock();
+    mockAuthenticate = async () => ({ kind: "ops-token" });
+
+    const result = await postHandler(makeRequest(body));
+
+    assert.equal(result.status, 400);
+    const json = await result.json();
+    assert.equal(json.ok, false);
+    assert.match(json.error, /restaurantId/);
+    assert.equal(serviceCallCount, 0);
   }
 });

@@ -47,6 +47,7 @@ for (const key of [
   "RAZORPAYX_KEY_SECRET",
   "RAZORPAYX_ACCOUNT_NUMBER",
   "PAYOUT_ENVELOPE_KEY_V1",
+  "PAYOUT_CONTACT_IDENTITY_KEY_V1",
 ]) {
   savedEnv[key] = process.env[key];
 }
@@ -56,19 +57,26 @@ process.env.RAZORPAYX_KEY_ID = "rk_test_1234567890";
 process.env.RAZORPAYX_KEY_SECRET = "sk_test_1234567890abcdef";
 process.env.RAZORPAYX_ACCOUNT_NUMBER = "test_account_123456";
 process.env.PAYOUT_ENVELOPE_KEY_V1 = "0123456789abcdef0123456789abcdef";
+process.env.PAYOUT_CONTACT_IDENTITY_KEY_V1 = "test-contact-identity-key-v1-000";
 
 // ---------------------------------------------------------------------------
 // Dynamic service import
 // ---------------------------------------------------------------------------
 
 let createFundAccountAndBind: any;
+let createContactAndBind: any;
 
 test("setup: imports createFundAccountAndBind from service module", async () => {
   const mod = await import("../src/lib/razorpayx-payouts-service.ts");
   createFundAccountAndBind = mod.createFundAccountAndBind;
+  createContactAndBind = mod.createContactAndBind;
   assert.ok(
     typeof createFundAccountAndBind === "function",
     "createFundAccountAndBind must be exported as a function",
+  );
+  assert.ok(
+    typeof createContactAndBind === "function",
+    "createContactAndBind must be exported as a function",
   );
 });
 
@@ -1121,6 +1129,253 @@ test(
       } finally {
         restore();
       }
+    }
+  },
+);
+
+// ---------------------------------------------------------------------------
+// createContactAndBind ownership validation tests
+// ---------------------------------------------------------------------------
+
+test(
+  "createContactAndBind rejects mismatched restaurant ID before provider call",
+  async () => {
+    const { db, tables } = await freshDbWithTables();
+
+    // Seed a contact reservation owned by restaurant 1
+    const [inserted] = await db.insert(tables.reservations).values({
+      restaurantId: 1,
+      payoutAccountId: 1,
+      provider: "razorpayx",
+      localRequestId: "lr_contact_1",
+      requestBodyHash: "hash_contact_1",
+      providerContactId: null,
+      providerContactReference: null,
+      status: "pending",
+      errorCode: null,
+      errorDetail: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      reconciliationRequiredAt: null,
+    }).returning();
+
+    let fetchCalled = false;
+    const restore = stubFetch(() => {
+      fetchCalled = true;
+      return jsonResponse({ id: "cont_created_1" });
+    });
+    try {
+      const result = await createContactAndBind(
+        {
+          reservationId: inserted.id,
+          restaurantId: 2, // mismatched
+          payoutAccountId: 1,
+          contact: {
+            name: "Test Contact",
+            email: "test@example.com",
+            contact: "+1234567890",
+            type: "customer",
+          },
+        },
+        db,
+      );
+
+      assert.equal(
+        fetchCalled,
+        false,
+        "provider POST must NOT happen for mismatched restaurant ID",
+      );
+      assert.equal(result.ok, false);
+      assert.equal(result.status, "conflict");
+    } finally {
+      restore();
+    }
+  },
+);
+
+test(
+  "createContactAndBind rejects mismatched payout account ID before provider call",
+  async () => {
+    const { db, tables } = await freshDbWithTables();
+
+    const [inserted] = await db.insert(tables.reservations).values({
+      restaurantId: 1,
+      payoutAccountId: 1,
+      provider: "razorpayx",
+      localRequestId: "lr_contact_2",
+      requestBodyHash: "hash_contact_2",
+      providerContactId: null,
+      providerContactReference: null,
+      status: "pending",
+      errorCode: null,
+      errorDetail: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      reconciliationRequiredAt: null,
+    }).returning();
+
+    let fetchCalled = false;
+    const restore = stubFetch(() => {
+      fetchCalled = true;
+      return jsonResponse({ id: "cont_created_2" });
+    });
+    try {
+      const result = await createContactAndBind(
+        {
+          reservationId: inserted.id,
+          restaurantId: 1,
+          payoutAccountId: 99, // mismatched
+          contact: {
+            name: "Test Contact",
+            email: "test@example.com",
+            contact: "+1234567890",
+            type: "customer",
+          },
+        },
+        db,
+      );
+
+      assert.equal(
+        fetchCalled,
+        false,
+        "provider POST must NOT happen for mismatched payout account ID",
+      );
+      assert.equal(result.ok, false);
+      assert.equal(result.status, "conflict");
+    } finally {
+      restore();
+    }
+  },
+);
+
+test(
+  "createContactAndBind rejects non-razorpayx provider before provider call",
+  async () => {
+    const { db, tables } = await freshDbWithTables();
+
+    const [inserted] = await db.insert(tables.reservations).values({
+      restaurantId: 1,
+      payoutAccountId: 1,
+      provider: "other_provider", // mismatched provider
+      localRequestId: "lr_contact_3",
+      requestBodyHash: "hash_contact_3",
+      providerContactId: null,
+      providerContactReference: null,
+      status: "pending",
+      errorCode: null,
+      errorDetail: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      reconciliationRequiredAt: null,
+    }).returning();
+
+    let fetchCalled = false;
+    const restore = stubFetch(() => {
+      fetchCalled = true;
+      return jsonResponse({ id: "cont_created_3" });
+    });
+    try {
+      const result = await createContactAndBind(
+        {
+          reservationId: inserted.id,
+          restaurantId: 1,
+          payoutAccountId: 1,
+          contact: {
+            name: "Test Contact",
+            email: "test@example.com",
+            contact: "+1234567890",
+            type: "customer",
+          },
+        },
+        db,
+      );
+
+      assert.equal(
+        fetchCalled,
+        false,
+        "provider POST must NOT happen for non-razorpayx provider",
+      );
+      assert.equal(result.ok, false);
+      assert.equal(result.status, "forbidden");
+    } finally {
+      restore();
+    }
+  },
+);
+
+test(
+  "createContactAndBind succeeds with matching ownership and calls provider",
+  async () => {
+    const { db, tables } = await freshDbWithTables();
+
+    const [inserted] = await db.insert(tables.reservations).values({
+      restaurantId: 1,
+      payoutAccountId: 1,
+      provider: "razorpayx",
+      localRequestId: "lr_contact_4",
+      requestBodyHash: "hash_contact_4",
+      providerContactId: null,
+      providerContactReference: null,
+      status: "pending",
+      errorCode: null,
+      errorDetail: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      reconciliationRequiredAt: null,
+    }).returning();
+
+    let fetchCalled = false;
+    const restore = stubFetch(() => {
+      fetchCalled = true;
+      return jsonResponse({ id: "cont_created_4" });
+    });
+    try {
+      const result = await createContactAndBind(
+        {
+          reservationId: inserted.id,
+          restaurantId: 1,
+          payoutAccountId: 1,
+          contact: {
+            name: "Test Contact",
+            email: "test@example.com",
+            contact: "+1234567890",
+            type: "customer",
+          },
+        },
+        db,
+      );
+
+      assert.equal(result.ok, true, `service result: ${JSON.stringify(result)}`);
+      assert.equal(
+        fetchCalled,
+        true,
+        "provider POST must happen for matching ownership",
+      );
+      assert.equal(result.ok, true);
+      assert.equal(result.status, "bound");
+      assert.equal(result.providerContactId, "cont_created_4");
+
+      // Verify contact row was created with verified reservation ownership
+      const contacts = await db.select({}).from(tables.contacts);
+      assert.equal(contacts.length, 2); // 1 from freshDb seed + 1 new
+      const newContact = contacts.find((c) => c.contactId === "cont_created_4");
+      assert.ok(newContact, "contact row must exist");
+      assert.equal(newContact.restaurantId, 1);
+      assert.equal(newContact.payoutAccountId, 1);
+      assert.equal(newContact.provider, "razorpayx");
+
+      // Reservation transitioned to bound
+      const res = await db.select({}).from(tables.reservations);
+      const updated = res.find((r) => r.id === inserted.id);
+      assert.ok(updated, "reservation must exist");
+      assert.equal(updated.status, "bound");
+      assert.equal(updated.providerContactId, "cont_created_4");
+
+      // Audit record exists
+      const auditRows = await db.select({}).from(tables.audit);
+      assert.ok(auditRows.length >= 1, "audit record must exist");
+    } finally {
+      restore();
     }
   },
 );

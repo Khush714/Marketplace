@@ -7,6 +7,7 @@ import { CodesPanel } from "@/app/ops/codes-panel";
 import { ConnectionsPanel } from "@/app/ops/connections-panel";
 import { FinancePanel } from "@/app/ops/finance-panel";
 import { ProvisionPanel } from "@/app/ops/provisioning-panel";
+import { RazorpayXBeneficiaryPanel } from "@/app/ops/razorpayx-beneficiary-panel";
 import { ReconciliationPanel } from "@/app/ops/reconciliation-panel";
 import RiderManagement from "@/app/ops/rider-management";
 import { OverviewPanel } from "@/app/ops/overview-panel";
@@ -98,6 +99,8 @@ export function OpsSection() {
       return <FinancePanel canAct={canAct} call={call} restaurantId={restaurantId} />;
     case "reconciliation":
       return <ReconciliationPanel canAct={canAct} call={call} restaurantId={restaurantId} />;
+    case "beneficiaries":
+      return <RazorpayXBeneficiaryPanel canAct={canAct} call={call} restaurantId={restaurantId} />;
     case "riders":
       return <RiderManagement />;
     case "audit":

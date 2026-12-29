@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireOpsToken } from "@/lib/ops-auth";
+import { authenticateMerchantPayoutOps } from "@/lib/ops-auth";
 import { readJsonBody } from "@/lib/abuse";
 import {
   createContactReservation,
@@ -9,11 +9,65 @@ import {
 import { buildRazorpayXContactRequest } from "@/lib/razorpayx-payouts-core";
 import { requireRazorpayXConfig } from "@/lib/razorpayx-payouts";
 import { db } from "@/db";
-import { eq, and } from "drizzle-orm";
-import { merchantPayoutAccounts } from "@/db/schema";
+import { and, desc, eq } from "drizzle-orm";
+import { merchantPayoutAccounts, merchantPayoutRazorpayxContacts } from "@/db/schema";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
+
+/**
+ * Ops: list RazorpayX contacts for the authenticated restaurant.
+ *
+ * Returns contacts ordered newest first, capped at 100 records.
+ */
+export async function GET(req: NextRequest) {
+  const principal = await authenticateMerchantPayoutOps(req);
+  if (principal instanceof Response) return principal;
+
+  let restaurantId: number;
+  if (principal.kind === "owner-key") {
+    restaurantId = principal.restaurantId;
+  } else if (principal.kind === "ops-token") {
+    const rawRestaurantId = new URL(req.url).searchParams.get("restaurantId");
+    const parsed = rawRestaurantId ? Number(rawRestaurantId) : NaN;
+    if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+      return NextResponse.json(
+        { ok: false, error: "Invalid restaurant ID." },
+        { status: 400, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+    restaurantId = parsed;
+  } else {
+    return NextResponse.json(
+      { ok: false, error: "Unauthorized." },
+      { status: 401, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
+  const rows = await db
+    .select({
+      id: merchantPayoutRazorpayxContacts.id,
+      payoutAccountId: merchantPayoutRazorpayxContacts.payoutAccountId,
+      contactReferenceId: merchantPayoutRazorpayxContacts.contactReferenceId,
+      contactId: merchantPayoutRazorpayxContacts.contactId,
+      status: merchantPayoutRazorpayxContacts.status,
+      createdAt: merchantPayoutRazorpayxContacts.createdAt,
+      updatedAt: merchantPayoutRazorpayxContacts.updatedAt,
+      madeCurrentAt: merchantPayoutRazorpayxContacts.madeCurrentAt,
+      supersededAt: merchantPayoutRazorpayxContacts.supersededAt,
+    })
+    .from(merchantPayoutRazorpayxContacts)
+    .where(
+      and(
+        eq(merchantPayoutRazorpayxContacts.restaurantId, restaurantId),
+        eq(merchantPayoutRazorpayxContacts.provider, "razorpayx"),
+      ),
+    )
+    .orderBy(desc(merchantPayoutRazorpayxContacts.createdAt))
+    .limit(100);
+
+  return NextResponse.json({ ok: true, contacts: rows }, { headers: { "Cache-Control": "no-store" } });
+}
 
 /**
  * Ops: create a RazorpayX contact and bind it to a reservation.
@@ -25,21 +79,84 @@ export const runtime = "nodejs";
  * without blindly retrying.
  */
 export async function POST(req: NextRequest) {
-  const denied = await requireOpsToken(req);
-  if (denied) return denied;
+  const principal = await authenticateMerchantPayoutOps(req);
+  if (principal instanceof Response) return principal;
 
   const parsed = await readJsonBody(req);
   if (!parsed.ok) return parsed.response;
 
   const body = parsed.body as Record<string, unknown>;
-  const restaurantId = typeof body.restaurantId === "number" ? body.restaurantId : null;
-  const payoutAccountId = typeof body.payoutAccountId === "number" ? body.payoutAccountId : null;
-  const localRequestId = typeof body.localRequestId === "string" ? body.localRequestId : null;
-  const contact = body.contact as Record<string, unknown> | null;
-
-  if (!restaurantId || !payoutAccountId || !localRequestId || !contact) {
+  let restaurantId: number;
+  if (principal.kind === "owner-key") {
+    restaurantId = principal.restaurantId;
+  } else if (principal.kind === "ops-token") {
+    const rawRestaurantId = body.restaurantId;
+    if (typeof rawRestaurantId !== "number" || !Number.isSafeInteger(rawRestaurantId) || rawRestaurantId <= 0) {
+      return NextResponse.json(
+        { ok: false, error: "Invalid restaurant ID." },
+        { status: 400, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+    restaurantId = rawRestaurantId;
+  } else {
     return NextResponse.json(
-      { ok: false, error: "restaurantId, payoutAccountId, localRequestId, and contact are required." },
+      { ok: false, error: "Unauthorized." },
+      { status: 401, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
+  const payoutAccountId = typeof body.payoutAccountId === "number" && Number.isSafeInteger(body.payoutAccountId) && body.payoutAccountId > 0
+    ? body.payoutAccountId
+    : null;
+  if (!payoutAccountId) {
+    return NextResponse.json(
+      { ok: false, error: "Invalid payout account ID." },
+      { status: 400, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
+  const rawLocalRequestId = typeof body.localRequestId === "string" ? body.localRequestId.trim() : "";
+  if (!rawLocalRequestId || rawLocalRequestId.length > 128) {
+    return NextResponse.json(
+      { ok: false, error: "Invalid local request ID." },
+      { status: 400, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
+  // Construct contact object with only allowed fields from browser input.
+  const rawContact = body.contact as Record<string, unknown> | null;
+  if (!rawContact || typeof rawContact !== "object") {
+    return NextResponse.json(
+      { ok: false, error: "Contact is required." },
+      { status: 400, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
+  const contact: {
+    name: string;
+    type: string;
+    email?: string | null;
+    contact?: string | null;
+    referenceId?: string | null;
+  } = {
+    name: typeof rawContact.name === "string" ? rawContact.name.trim() : "",
+    type: typeof rawContact.type === "string" ? rawContact.type.trim() : "",
+    email: typeof rawContact.email === "string" ? rawContact.email.trim() || null : null,
+    contact: typeof rawContact.contact === "string" ? rawContact.contact.trim() || null : null,
+    referenceId: typeof rawContact.referenceId === "string" ? rawContact.referenceId.trim() || null : null,
+  };
+
+  if (!contact.name) {
+    return NextResponse.json(
+      { ok: false, error: "Contact name is required." },
+      { status: 400, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
+  const validTypes = ["vendor", "customer", "employee", "self"];
+  if (!validTypes.includes(contact.type)) {
+    return NextResponse.json(
+      { ok: false, error: "Contact type is invalid." },
       { status: 400, headers: { "Cache-Control": "no-store" } },
     );
   }
@@ -51,7 +168,7 @@ export async function POST(req: NextRequest) {
     .where(
       and(
         eq(merchantPayoutAccounts.id, payoutAccountId),
-        eq(merchantPayoutAccounts.restaurantId, restaurantId)
+        eq(merchantPayoutAccounts.restaurantId, restaurantId),
       )
     )
     .limit(1);
@@ -70,7 +187,13 @@ export async function POST(req: NextRequest) {
     const request = buildRazorpayXContactRequest({
       keyId: config.keyId,
       keySecret: config.keySecret,
-      contact: contact as Parameters<typeof buildRazorpayXContactRequest>[0]["contact"],
+      contact: {
+        name: contact.name,
+        type: contact.type as "vendor" | "customer" | "employee" | "self",
+        email: contact.email,
+        contact: contact.contact,
+        referenceId: contact.referenceId,
+      },
     });
     const requestBodyHash = computeRequestBodyHash(JSON.stringify(request.body));
 
@@ -78,7 +201,7 @@ export async function POST(req: NextRequest) {
     const reservation = await createContactReservation({
       restaurantId,
       payoutAccountId,
-      localRequestId,
+      localRequestId: rawLocalRequestId,
       requestBodyHash,
     });
 
@@ -87,12 +210,20 @@ export async function POST(req: NextRequest) {
       reservationId: reservation.id,
       restaurantId,
       payoutAccountId,
-      contact: contact as Parameters<typeof buildRazorpayXContactRequest>[0]["contact"],
+      contact: {
+        name: contact.name,
+        type: contact.type as "vendor" | "customer" | "employee" | "self",
+        email: contact.email,
+        contact: contact.contact,
+        referenceId: contact.referenceId,
+      },
     });
 
     return NextResponse.json({ ok: true, result }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Contact creation failed.";
-    return NextResponse.json({ ok: false, error: message }, { status: 400, headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json(
+      { ok: false, error: "Contact creation failed." },
+      { status: 400, headers: { "Cache-Control": "no-store" } },
+    );
   }
 }

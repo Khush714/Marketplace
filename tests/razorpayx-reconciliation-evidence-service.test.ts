@@ -522,21 +522,23 @@ test(
 );
 
 test(
-  "3. Invalid supplied selector values (zero, negative, fractional, string) → rejected",
+  "3. Invalid supplied selector values (zero, negative, fractional, string, unsafe integer) → rejected",
   async () => {
-    const invalidSelectors = [
-      { contactReservationId: 0 },
-      { contactReservationId: -5 },
-      { contactReservationId: 2.5 },
-      { contactReservationId: "10" },
-      { contactReservationId: null },
-      { fundAccountReservationId: 0 },
-      { fundAccountReservationId: -3 },
-      { fundAccountReservationId: 1.5 },
-      { fundAccountReservationId: "20" },
+    const invalidSelectors: Array<{ overrides: Record<string, any>; error: string }> = [
+      { overrides: { contactReservationId: 0 }, error: "contactReservationId must be a positive integer." },
+      { overrides: { contactReservationId: -5 }, error: "contactReservationId must be a positive integer." },
+      { overrides: { contactReservationId: 2.5 }, error: "contactReservationId must be a positive integer." },
+      { overrides: { contactReservationId: "10" }, error: "contactReservationId must be a positive integer." },
+      { overrides: { contactReservationId: Number.MAX_SAFE_INTEGER + 1 }, error: "contactReservationId must be a positive integer." },
+      { overrides: { contactReservationId: null }, error: "contactReservationId or fundAccountReservationId is required." },
+      { overrides: { fundAccountReservationId: 0 }, error: "fundAccountReservationId must be a positive integer." },
+      { overrides: { fundAccountReservationId: -3 }, error: "fundAccountReservationId must be a positive integer." },
+      { overrides: { fundAccountReservationId: 1.5 }, error: "fundAccountReservationId must be a positive integer." },
+      { overrides: { fundAccountReservationId: "20" }, error: "fundAccountReservationId must be a positive integer." },
+      { overrides: { fundAccountReservationId: Number.MAX_SAFE_INTEGER + 1 }, error: "fundAccountReservationId must be a positive integer." },
     ];
 
-    for (const overrides of invalidSelectors) {
+    for (const { overrides, error } of invalidSelectors) {
       await assert.rejects(
         recordRazorpayXReconciliationEvidence({
           restaurantId: 1,
@@ -544,13 +546,26 @@ test(
           evidenceNote: "test note",
           ...overrides,
         }),
-        (error: unknown) =>
-          error instanceof Error &&
-          (error.message.endsWith("must be a positive integer.") ||
-            error.message ===
-              "contactReservationId or fundAccountReservationId is required."),
+        (err: unknown) => err instanceof Error && err.message === error,
       );
     }
+  },
+);
+
+test(
+  "3b. Unsafe integer restaurantId → rejected",
+  async () => {
+    await assert.rejects(
+      recordRazorpayXReconciliationEvidence({
+        restaurantId: Number.MAX_SAFE_INTEGER + 1,
+        contactReservationId: 10,
+        actor: "ops-user",
+        evidenceNote: "test note",
+      }),
+      (error: unknown) =>
+        error instanceof Error &&
+        error.message === "restaurantId must be a positive integer.",
+    );
   },
 );
 

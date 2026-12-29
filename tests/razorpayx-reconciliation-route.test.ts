@@ -10,11 +10,67 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { createRequire } from "node:module";
+import { NextRequest } from "next/server";
+
+// Set DATABASE_URL before any module imports so @/db initializes without error.
+process.env.DATABASE_URL = "postgresql://localhost:5432/test";
 
 const read = (relative: string) =>
   readFileSync(join(process.cwd(), relative), "utf8").replace(/\r\n/g, "\n");
 
 const ROUTE_SOURCE = read("src/app/api/ops/razorpayx/reconciliation/route.ts");
+
+const require = createRequire(import.meta.url);
+const Module = require("module").Module;
+const originalLoad = Module._load;
+
+let mockRequireOpsToken: any = null;
+let dbSelectCallCount = 0;
+let getHandler: any;
+
+function resetMocks() {
+  mockRequireOpsToken = null;
+  dbSelectCallCount = 0;
+}
+
+test("setup: mock ops auth and database, import route handler", async () => {
+  Module._load = function (request: string, parent: any, isMain: boolean) {
+    if (request === "server-only") {
+      return { __esModule: true, default: {} };
+    }
+    if (request === "@/lib/ops-auth") {
+      return {
+        requireOpsToken: async (req: any) => mockRequireOpsToken(req),
+      };
+    }
+    if (request === "@/db") {
+      return {
+        db: {
+          select: () => {
+            dbSelectCallCount++;
+            const chain: any = {
+              from: () => chain,
+              where: () => chain,
+              orderBy: () => chain,
+              limit: () => chain,
+              then: (resolve: any) => Promise.resolve([]).then(resolve),
+            };
+            return chain;
+          },
+        },
+      };
+    }
+    return originalLoad.apply(this, arguments);
+  };
+  try {
+    const mod = await import("../src/app/api/ops/razorpayx/reconciliation/route.ts");
+    getHandler = mod.GET;
+    assert.ok(typeof getHandler === "function", "GET handler must be exported");
+  } finally {
+    Module._load = originalLoad;
+  }
+});
 
 test("route exports only GET", () => {
   const functionExports = ROUTE_SOURCE.match(/^export async function (\w+)\(/gm);
@@ -250,4 +306,18 @@ test("route contains no provider HTTP calls or database mutations", () => {
     !ROUTE_SOURCE.includes("razorpayx-payouts"),
     "route must not import the RazorpayX payouts service",
   );
+});
+
+test("GET returns the unauthorized response without querying the database", async () => {
+  resetMocks();
+  const unauthorized = new Response(JSON.stringify({ ok: false, error: "unauthorized" }), { status: 401 });
+  mockRequireOpsToken = async () => unauthorized;
+
+  const request = new Request("http://localhost/api/ops/razorpayx/reconciliation", {
+    method: "GET",
+  }) as unknown as NextRequest;
+
+  const result = await getHandler(request);
+  assert.strictEqual(result, unauthorized, "unauthorized response must be returned unchanged");
+  assert.equal(dbSelectCallCount, 0, "database select must not be invoked");
 });

@@ -28,6 +28,7 @@ import {
 } from "../src/lib/razorpayx-payouts-core";
 import {
   resolvePayoutEncryptionKey,
+  resolveDestinationFingerprintKey,
   sealWithKey,
 } from "../src/lib/razorpayx-payouts-service-pure";
 import { maskPayout, type MerchantPayoutInput } from "../src/lib/merchant-compliance";
@@ -63,6 +64,7 @@ test("builds documented India RazorpayX bank fund account request", () => {
       account_number: "765432123456789",
     },
   });
+  assert.equal("vpa" in request.body, false);
 });
 
 test("builds documented India RazorpayX VPA fund account request", () => {
@@ -186,6 +188,54 @@ test("resolvePayoutEncryptionKey returns a Buffer when configured and never fall
   } finally {
     if (original !== undefined) process.env.PAYOUT_ENVELOPE_KEY_V1 = original;
     else delete process.env.PAYOUT_ENVELOPE_KEY_V1;
+  }
+});
+
+test("resolvePayoutEncryptionKey requires exactly 32 UTF-8 bytes", () => {
+  const original = process.env.PAYOUT_ENVELOPE_KEY_V1;
+  try {
+    for (const invalid of ["   ", "\t\n", "short_key", "a".repeat(31), "a".repeat(33)]) {
+      process.env.PAYOUT_ENVELOPE_KEY_V1 = invalid;
+      assert.equal(resolvePayoutEncryptionKey(), null);
+    }
+
+    const validKey = "a".repeat(32);
+    process.env.PAYOUT_ENVELOPE_KEY_V1 = validKey;
+    const key = resolvePayoutEncryptionKey();
+    assert.ok(key instanceof Buffer);
+    assert.equal(key.length, 32);
+    assert.equal(key.toString("utf8"), validKey);
+
+    const multibyteKey = "é".repeat(16);
+    process.env.PAYOUT_ENVELOPE_KEY_V1 = multibyteKey;
+    const multibyteBuffer = resolvePayoutEncryptionKey();
+    assert.ok(multibyteBuffer instanceof Buffer);
+    assert.equal(multibyteBuffer.length, 32);
+  } finally {
+    if (original !== undefined) process.env.PAYOUT_ENVELOPE_KEY_V1 = original;
+    else delete process.env.PAYOUT_ENVELOPE_KEY_V1;
+  }
+});
+
+test("resolveDestinationFingerprintKey requires at least 32 UTF-8 bytes", () => {
+  const original = process.env.PAYOUT_DESTINATION_FINGERPRINT_KEY_V1;
+  try {
+    for (const invalid of ["   ", "\t\n", "a".repeat(31), "é".repeat(15)]) {
+      process.env.PAYOUT_DESTINATION_FINGERPRINT_KEY_V1 = invalid;
+      assert.equal(resolveDestinationFingerprintKey(), null);
+    }
+    delete process.env.PAYOUT_DESTINATION_FINGERPRINT_KEY_V1;
+    assert.equal(resolveDestinationFingerprintKey(), null);
+
+    for (const valid of ["a".repeat(32), "a".repeat(48), "é".repeat(16)]) {
+      process.env.PAYOUT_DESTINATION_FINGERPRINT_KEY_V1 = valid;
+      const key = resolveDestinationFingerprintKey();
+      assert.ok(key instanceof Buffer);
+      assert.equal(key.length, Buffer.byteLength(valid, "utf8"));
+    }
+  } finally {
+    if (original !== undefined) process.env.PAYOUT_DESTINATION_FINGERPRINT_KEY_V1 = original;
+    else delete process.env.PAYOUT_DESTINATION_FINGERPRINT_KEY_V1;
   }
 });
 

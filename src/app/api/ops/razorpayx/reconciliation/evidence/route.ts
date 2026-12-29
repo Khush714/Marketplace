@@ -30,7 +30,7 @@ export async function POST(req: NextRequest) {
   const evidenceNote = body.evidenceNote as any;
   const evidenceReference = body.evidenceReference as any;
 
-  if (!Number.isInteger(restaurantId) || restaurantId <= 0) {
+  if (!Number.isSafeInteger(restaurantId) || restaurantId <= 0) {
     return NextResponse.json(
       { ok: false, error: "restaurantId must be a positive integer." },
       { status: 400, headers: { "Cache-Control": "no-store" } },
@@ -53,13 +53,13 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  if (hasContact && (!Number.isInteger(contactReservationId) || contactReservationId <= 0)) {
+  if (hasContact && (!Number.isSafeInteger(contactReservationId) || contactReservationId <= 0)) {
     return NextResponse.json(
       { ok: false, error: "contactReservationId must be a positive integer." },
       { status: 400, headers: { "Cache-Control": "no-store" } },
     );
   }
-  if (hasFundAccount && (!Number.isInteger(fundAccountReservationId) || fundAccountReservationId <= 0)) {
+  if (hasFundAccount && (!Number.isSafeInteger(fundAccountReservationId) || fundAccountReservationId <= 0)) {
     return NextResponse.json(
       { ok: false, error: "fundAccountReservationId must be a positive integer." },
       { status: 400, headers: { "Cache-Control": "no-store" } },
@@ -110,7 +110,33 @@ export async function POST(req: NextRequest) {
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Evidence recording failed.";
-    return NextResponse.json({ ok: false, error: message }, { status: 400, headers: { "Cache-Control": "no-store" } });
+    const safeValidationErrors = new Set([
+      "restaurantId must be a positive integer.",
+      "contactReservationId or fundAccountReservationId is required.",
+      "Only one of contactReservationId or fundAccountReservationId may be provided.",
+      "contactReservationId must be a positive integer.",
+      "fundAccountReservationId must be a positive integer.",
+      "actor is required.",
+      "evidenceNote is required.",
+      "evidenceReference must be a string.",
+      "evidenceReference must not be empty.",
+      "evidenceReference must not exceed 200 characters.",
+    ]);
+    const safeDomainErrorPatterns = [
+      /^Restaurant \d+ not found\.$/,
+      /^(Contact|Fund account) reservation \d+ not found for restaurant \d+\.$/,
+      /^(Contact|Fund account) reservation \d+ is not a RazorpayX reservation\.$/,
+      /^(Contact|Fund account) reservation \d+ is not in reconciliation_required status \(status=[^)]*\)\.$/,
+    ];
+    const message =
+      error instanceof Error &&
+      (safeValidationErrors.has(error.message) ||
+        safeDomainErrorPatterns.some((pattern) => pattern.test(error.message)))
+        ? error.message
+        : "Evidence recording failed.";
+    return NextResponse.json(
+      { ok: false, error: message },
+      { status: 400, headers: { "Cache-Control": "no-store" } },
+    );
   }
 }

@@ -118,7 +118,7 @@ test("contact_reference_id is deterministic per restaurant (tenant isolation)", 
 
 test("contact identity hash is deterministic and key-versioned", () => {
   const original = process.env.PAYOUT_CONTACT_IDENTITY_KEY_V1;
-  process.env.PAYOUT_CONTACT_IDENTITY_KEY_V1 = "contact_identity_key_v1";
+  process.env.PAYOUT_CONTACT_IDENTITY_KEY_V1 = "contact_identity_key_v1_00000000";
   try {
     const key = resolveContactIdentityKey();
     assert.ok(key instanceof Buffer);
@@ -151,6 +151,28 @@ test("contact identity key is fail-closed when not configured", () => {
   delete process.env.PAYOUT_CONTACT_IDENTITY_KEY_V1;
   try {
     assert.equal(resolveContactIdentityKey(), null);
+  } finally {
+    if (original !== undefined) process.env.PAYOUT_CONTACT_IDENTITY_KEY_V1 = original;
+    else delete process.env.PAYOUT_CONTACT_IDENTITY_KEY_V1;
+  }
+});
+
+test("resolveContactIdentityKey requires at least 32 UTF-8 bytes", () => {
+  const original = process.env.PAYOUT_CONTACT_IDENTITY_KEY_V1;
+  try {
+    for (const invalid of ["   ", "\t\n", "a".repeat(31), "é".repeat(15)]) {
+      process.env.PAYOUT_CONTACT_IDENTITY_KEY_V1 = invalid;
+      assert.equal(resolveContactIdentityKey(), null);
+    }
+    delete process.env.PAYOUT_CONTACT_IDENTITY_KEY_V1;
+    assert.equal(resolveContactIdentityKey(), null);
+
+    for (const valid of ["a".repeat(32), "a".repeat(48), "é".repeat(16)]) {
+      process.env.PAYOUT_CONTACT_IDENTITY_KEY_V1 = valid;
+      const key = resolveContactIdentityKey();
+      assert.ok(key instanceof Buffer);
+      assert.equal(key.length, Buffer.byteLength(valid, "utf8"));
+    }
   } finally {
     if (original !== undefined) process.env.PAYOUT_CONTACT_IDENTITY_KEY_V1 = original;
     else delete process.env.PAYOUT_CONTACT_IDENTITY_KEY_V1;

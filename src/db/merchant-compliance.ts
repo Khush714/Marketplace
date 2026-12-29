@@ -1,19 +1,25 @@
 import "server-only";
 
 import { randomBytes } from "node:crypto";
-import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, or } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { marketplacePayments, merchantPayoutAccounts, orders } from "@/db/schema";
 import { sealPayoutDestination } from "@/lib/compliance-crypto";
 import {
   maskPayout,
   MERCHANT_INVOICE_LIMIT,
+  normalizePayoutInput,
   payoutDto,
   toComplianceInvoice,
   type MerchantComplianceInvoice,
   type MerchantPayoutDto,
   type MerchantPayoutInput,
 } from "@/lib/merchant-compliance";
+import {
+  computeDestinationFingerprint,
+  DESTINATION_FINGERPRINT_KEY_VERSION,
+  resolveDestinationFingerprintKey,
+} from "@/lib/razorpayx-payouts-service-pure";
 import type { MerchantRevenueRange } from "@/lib/merchant-revenue";
 import { toMerchantSettlement } from "@/lib/merchant-settlements";
 
@@ -40,23 +46,47 @@ export async function savePayoutAccount(
   restaurantId: number,
   input: MerchantPayoutInput,
 ): Promise<MerchantPayoutDto> {
-  const encryptedDestination = sealPayoutDestination(input);
-  const maskedLabel = maskPayout(input);
+  const normalizedInput = normalizePayoutInput(input);
+  const encryptedDestination = sealPayoutDestination(normalizedInput);
+  const maskedLabel = maskPayout(normalizedInput);
+
+  const fingerprintKey = resolveDestinationFingerprintKey();
+  if (!fingerprintKey) {
+    throw new Error(
+      "Destination fingerprint key is not configured. Set PAYOUT_DESTINATION_FINGERPRINT_KEY_V1.",
+    );
+  }
+
+  const fingerprint = computeDestinationFingerprint(normalizedInput, fingerprintKey);
+
   const now = new Date();
+
   const [row] = await db
     .insert(merchantPayoutAccounts)
     .values({
       restaurantId,
-      method: input.method,
+      method: normalizedInput.method,
       encryptedDestination,
       maskedLabel,
       reference: `po_${randomBytes(12).toString("hex")}`,
+      destinationFingerprint: fingerprint,
+      destinationFingerprintKeyVersion: DESTINATION_FINGERPRINT_KEY_VERSION,
+      destinationVersion: 1,
       status: "configured",
       updatedAt: now,
     })
     .onConflictDoUpdate({
       target: merchantPayoutAccounts.restaurantId,
-      set: { method: input.method, encryptedDestination, maskedLabel, status: "configured", updatedAt: now },
+      set: {
+        method: normalizedInput.method,
+        encryptedDestination,
+        maskedLabel,
+        destinationFingerprint: fingerprint,
+        destinationFingerprintKeyVersion: DESTINATION_FINGERPRINT_KEY_VERSION,
+        destinationVersion: sql`CASE WHEN ${merchantPayoutAccounts.destinationFingerprint} IS DISTINCT FROM ${fingerprint} OR ${merchantPayoutAccounts.destinationFingerprintKeyVersion} IS DISTINCT FROM ${DESTINATION_FINGERPRINT_KEY_VERSION} THEN ${merchantPayoutAccounts.destinationVersion} + 1 ELSE ${merchantPayoutAccounts.destinationVersion} END`,
+        status: "configured",
+        updatedAt: now,
+      },
     })
     .returning();
   return payoutDto(row);

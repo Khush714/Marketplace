@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import { db } from "@/db";
 import { verifyRazorpayWebhookSignature } from "@/lib/payout-webhook";
 import {
+  merchantPayoutAccounts,
   merchantPayoutBatches,
   merchantPayoutBatchLines,
   merchantPayoutEvents,
@@ -91,6 +92,23 @@ export async function dispatchPayout(input: {
       throw new Error(`Restaurant ${input.restaurantId} not found.`);
     }
 
+    // Lock the saved payout account to verify the current beneficiary against it.
+    const [payoutAccount] = await tx
+      .select({
+        id: merchantPayoutAccounts.id,
+        destinationVersion: merchantPayoutAccounts.destinationVersion,
+        destinationFingerprint: merchantPayoutAccounts.destinationFingerprint,
+        destinationFingerprintKeyVersion: merchantPayoutAccounts.destinationFingerprintKeyVersion,
+      })
+      .from(merchantPayoutAccounts)
+      .where(eq(merchantPayoutAccounts.restaurantId, input.restaurantId))
+      .limit(1)
+      .for("update");
+
+    if (!payoutAccount) {
+      throw new Error(`Payout account for restaurant ${input.restaurantId} not found.`);
+    }
+
     // Select and lock the restaurant's current RazorpayX fund-account row.
     const [fundAccount] = await tx
       .select({
@@ -147,6 +165,21 @@ export async function dispatchPayout(input: {
     ) {
       throw new Error(
         `Fund account for restaurant ${input.restaurantId} has incomplete beneficiary snapshot data.`,
+      );
+    }
+
+    // The current beneficiary must still match the saved payout account snapshot.
+    if (
+      payoutAccount.id !== fundAccount.payoutAccountId ||
+      !payoutAccount.destinationVersion ||
+      payoutAccount.destinationVersion !== fundAccount.destinationVersion ||
+      !payoutAccount.destinationFingerprint ||
+      payoutAccount.destinationFingerprint !== fundAccount.destinationFingerprint ||
+      !payoutAccount.destinationFingerprintKeyVersion ||
+      payoutAccount.destinationFingerprintKeyVersion !== fundAccount.destinationFingerprintKeyVersion
+    ) {
+      throw new Error(
+        `Current beneficiary for restaurant ${input.restaurantId} does not match the saved payout account.`,
       );
     }
 

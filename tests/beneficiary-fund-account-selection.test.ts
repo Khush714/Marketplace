@@ -847,6 +847,42 @@ test(
   },
 );
 
+test(
+  "9. Reject invalid restaurantId and fundAccountRowId before any database operation",
+  async () => {
+    let databaseOperationCount = 0;
+    const forbiddenDb: any = new Proxy({}, {
+      get(_target, property) {
+        databaseOperationCount++;
+        throw new Error(`database operation ${String(property)} must not be called`);
+      },
+    });
+
+    const cases: Array<{ restaurantId: any; fundAccountRowId: any; expectedError: string }> = [
+      { restaurantId: 0, fundAccountRowId: 10, expectedError: "restaurantId must be a positive integer." },
+      { restaurantId: -1, fundAccountRowId: 10, expectedError: "restaurantId must be a positive integer." },
+      { restaurantId: 1.5, fundAccountRowId: 10, expectedError: "restaurantId must be a positive integer." },
+      { restaurantId: Number.MAX_SAFE_INTEGER + 1, fundAccountRowId: 10, expectedError: "restaurantId must be a positive integer." },
+      { restaurantId: 1, fundAccountRowId: 0, expectedError: "fundAccountRowId must be a positive integer." },
+      { restaurantId: 1, fundAccountRowId: -5, expectedError: "fundAccountRowId must be a positive integer." },
+      { restaurantId: 1, fundAccountRowId: 2.5, expectedError: "fundAccountRowId must be a positive integer." },
+      { restaurantId: 1, fundAccountRowId: Number.MAX_SAFE_INTEGER + 1, expectedError: "fundAccountRowId must be a positive integer." },
+    ];
+
+    for (const { restaurantId, fundAccountRowId, expectedError } of cases) {
+      databaseOperationCount = 0;
+      await assert.rejects(
+        selectRazorpayXFundAccount(
+          { restaurantId, fundAccountRowId, actor: "actor-9", reason: "invalid id validation" },
+          forbiddenDb,
+        ),
+        (error: unknown) => error instanceof Error && error.message === expectedError,
+      );
+      assert.equal(databaseOperationCount, 0, "invalid IDs must reject before any database operation");
+    }
+  },
+);
+
 // ---------------------------------------------------------------------------
 // Teardown
 // ---------------------------------------------------------------------------

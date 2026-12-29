@@ -101,12 +101,15 @@ export async function createContactAndBind(input: {
   restaurantId: number;
   payoutAccountId: number;
   contact: RazorpayXContactInput;
-}) {
-  const [reservation] = await db
+}, db_: typeof db = db) {
+  const [reservation] = await db_
     .select({
       id: merchantPayoutRazorpayxContactReservations.id,
       status: merchantPayoutRazorpayxContactReservations.status,
       localRequestId: merchantPayoutRazorpayxContactReservations.localRequestId,
+      restaurantId: merchantPayoutRazorpayxContactReservations.restaurantId,
+      payoutAccountId: merchantPayoutRazorpayxContactReservations.payoutAccountId,
+      provider: merchantPayoutRazorpayxContactReservations.provider,
     })
     .from(merchantPayoutRazorpayxContactReservations)
     .where(eq(merchantPayoutRazorpayxContactReservations.id, input.reservationId))
@@ -116,6 +119,27 @@ export async function createContactAndBind(input: {
     return { ok: false, status: "not_found", error: "Contact reservation not found." };
   }
 
+  if (reservation.restaurantId !== input.restaurantId) {
+    return {
+      ok: false,
+      status: "conflict",
+      error: "Contact reservation ownership mismatch.",
+    };
+  }
+  if (reservation.payoutAccountId !== input.payoutAccountId) {
+    return {
+      ok: false,
+      status: "conflict",
+      error: "Contact reservation ownership mismatch.",
+    };
+  }
+  if (reservation.provider !== "razorpayx") {
+    return {
+      ok: false,
+      status: "forbidden",
+      error: "Reservation provider is not RazorpayX.",
+    };
+  }
   if (reservation.status !== "pending") {
     return {
       ok: false,
@@ -132,12 +156,15 @@ export async function createContactAndBind(input: {
   });
   const requestBodyHash = computeRequestBodyHash(JSON.stringify(request.body));
 
-  const [claimedReservation] = await db
+  const [claimedReservation] = await db_
     .update(merchantPayoutRazorpayxContactReservations)
     .set({ requestBodyHash, updatedAt: new Date() })
     .where(
       and(
         eq(merchantPayoutRazorpayxContactReservations.id, input.reservationId),
+        eq(merchantPayoutRazorpayxContactReservations.restaurantId, input.restaurantId),
+        eq(merchantPayoutRazorpayxContactReservations.payoutAccountId, input.payoutAccountId),
+        eq(merchantPayoutRazorpayxContactReservations.provider, "razorpayx"),
         eq(merchantPayoutRazorpayxContactReservations.status, "pending")
       )
     )
@@ -156,7 +183,7 @@ export async function createContactAndBind(input: {
     errorDetail: string,
     providerContactId?: string
   ) => {
-    const [updated] = await db
+    const [updated] = await db_
       .update(merchantPayoutRazorpayxContactReservations)
       .set({
         status: "reconciliation_required",
@@ -173,6 +200,9 @@ export async function createContactAndBind(input: {
       .where(
         and(
           eq(merchantPayoutRazorpayxContactReservations.id, input.reservationId),
+          eq(merchantPayoutRazorpayxContactReservations.restaurantId, input.restaurantId),
+          eq(merchantPayoutRazorpayxContactReservations.payoutAccountId, input.payoutAccountId),
+          eq(merchantPayoutRazorpayxContactReservations.provider, "razorpayx"),
           eq(merchantPayoutRazorpayxContactReservations.status, "pending")
         )
       )
@@ -203,7 +233,7 @@ export async function createContactAndBind(input: {
   }
 
   if (!providerResponse.ok) {
-    const [updated] = await db
+    const [updated] = await db_
       .update(merchantPayoutRazorpayxContactReservations)
       .set({
         status: "failed",
@@ -214,6 +244,9 @@ export async function createContactAndBind(input: {
       .where(
         and(
           eq(merchantPayoutRazorpayxContactReservations.id, input.reservationId),
+          eq(merchantPayoutRazorpayxContactReservations.restaurantId, input.restaurantId),
+          eq(merchantPayoutRazorpayxContactReservations.payoutAccountId, input.payoutAccountId),
+          eq(merchantPayoutRazorpayxContactReservations.provider, "razorpayx"),
           eq(merchantPayoutRazorpayxContactReservations.status, "pending")
         )
       )
@@ -304,32 +337,39 @@ export async function createContactAndBind(input: {
   }
 
   try {
-    const contactRow = await db.transaction(async (tx) => {
+    const contactRow = await db_.transaction(async (tx) => {
       const [currentReservation] = await tx
         .select({
           id: merchantPayoutRazorpayxContactReservations.id,
           localRequestId: merchantPayoutRazorpayxContactReservations.localRequestId,
+          restaurantId: merchantPayoutRazorpayxContactReservations.restaurantId,
+          payoutAccountId: merchantPayoutRazorpayxContactReservations.payoutAccountId,
+          provider: merchantPayoutRazorpayxContactReservations.provider,
+          status: merchantPayoutRazorpayxContactReservations.status,
         })
         .from(merchantPayoutRazorpayxContactReservations)
         .where(
           and(
             eq(merchantPayoutRazorpayxContactReservations.id, input.reservationId),
+            eq(merchantPayoutRazorpayxContactReservations.restaurantId, input.restaurantId),
+            eq(merchantPayoutRazorpayxContactReservations.payoutAccountId, input.payoutAccountId),
+            eq(merchantPayoutRazorpayxContactReservations.provider, "razorpayx"),
             eq(merchantPayoutRazorpayxContactReservations.status, "pending")
           )
         )
         .limit(1);
 
       if (!currentReservation) {
-        throw new Error("Contact reservation is no longer pending.");
+        throw new Error("Contact reservation is no longer pending or ownership mismatch.");
       }
 
-      const contactReferenceId = `svrxr_${input.restaurantId.toString(36)}`;
+      const contactReferenceId = `svrxr_${currentReservation.restaurantId.toString(36)}`;
       const [row] = await tx
         .insert(merchantPayoutRazorpayxContacts)
         .values({
-          restaurantId: input.restaurantId,
-          payoutAccountId: input.payoutAccountId,
-          provider: "razorpayx",
+          restaurantId: currentReservation.restaurantId,
+          payoutAccountId: currentReservation.payoutAccountId,
+          provider: currentReservation.provider,
           localRequestId: currentReservation.localRequestId,
           contactReferenceId,
           contactIdentityHash,
@@ -345,7 +385,7 @@ export async function createContactAndBind(input: {
 
       await tx.insert(merchantPayoutRazorpayxContactAudit).values({
         contactId: row.id,
-        restaurantId: input.restaurantId,
+        restaurantId: currentReservation.restaurantId,
         previousStatus: null,
         newStatus: "current",
         changedBy: "system",
@@ -370,6 +410,9 @@ export async function createContactAndBind(input: {
         .where(
           and(
             eq(merchantPayoutRazorpayxContactReservations.id, input.reservationId),
+            eq(merchantPayoutRazorpayxContactReservations.restaurantId, input.restaurantId),
+            eq(merchantPayoutRazorpayxContactReservations.payoutAccountId, input.payoutAccountId),
+            eq(merchantPayoutRazorpayxContactReservations.provider, "razorpayx"),
             eq(merchantPayoutRazorpayxContactReservations.status, "pending")
           )
         )
@@ -943,10 +986,10 @@ export async function selectRazorpayXFundAccount(input: {
 }> {
   const { restaurantId, fundAccountRowId, actor, reason } = input;
 
-  if (!Number.isInteger(restaurantId) || restaurantId <= 0) {
+  if (!Number.isSafeInteger(restaurantId) || restaurantId <= 0) {
     throw new Error("restaurantId must be a positive integer.");
   }
-  if (!Number.isInteger(fundAccountRowId) || fundAccountRowId <= 0) {
+  if (!Number.isSafeInteger(fundAccountRowId) || fundAccountRowId <= 0) {
     throw new Error("fundAccountRowId must be a positive integer.");
   }
   if (typeof actor !== "string" || actor.trim().length === 0) {
@@ -1146,7 +1189,7 @@ export async function recordRazorpayXReconciliationEvidence(input: {
 }> {
   const { restaurantId, contactReservationId, fundAccountReservationId, actor, evidenceNote, evidenceReference } = input;
 
-  if (!Number.isInteger(restaurantId) || restaurantId <= 0) {
+  if (!Number.isSafeInteger(restaurantId) || restaurantId <= 0) {
     throw new Error("restaurantId must be a positive integer.");
   }
 
@@ -1160,10 +1203,10 @@ export async function recordRazorpayXReconciliationEvidence(input: {
     throw new Error("Only one of contactReservationId or fundAccountReservationId may be provided.");
   }
 
-  if (hasContact && (!Number.isInteger(contactReservationId) || contactReservationId <= 0)) {
+  if (hasContact && (!Number.isSafeInteger(contactReservationId) || contactReservationId <= 0)) {
     throw new Error("contactReservationId must be a positive integer.");
   }
-  if (hasFundAccount && (!Number.isInteger(fundAccountReservationId) || fundAccountReservationId <= 0)) {
+  if (hasFundAccount && (!Number.isSafeInteger(fundAccountReservationId) || fundAccountReservationId <= 0)) {
     throw new Error("fundAccountReservationId must be a positive integer.");
   }
 

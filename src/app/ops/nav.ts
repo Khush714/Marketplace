@@ -9,6 +9,7 @@ import {
   Rocket,
   Scale,
   ScrollText,
+  Users,
   Wallet,
   type LucideIcon,
 } from "lucide-react";
@@ -55,6 +56,7 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { id: "payouts", label: "Payout Batches", icon: Wallet, badge: "batchesPending", hint: "Settlement batches & cycle requests" },
       { id: "reconciliation", label: "Reconciliation", icon: Scale, badge: "reconciliationOpen", hint: "Ledger discrepancies" },
+      { id: "beneficiaries", label: "Beneficiaries", icon: Users, hint: "Merchant contacts, fund accounts and payout assignments" },
     ],
   },
   {

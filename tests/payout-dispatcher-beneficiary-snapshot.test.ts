@@ -47,6 +47,7 @@ process.env.ORDER_TOKEN_SECRET = "order-token-secret-2026";
 // ---------------------------------------------------------------------------
 
 let initiatePayoutTransfer: any;
+let dispatchPayout: any;
 let mockDb: MockDatabase;
 
 test("setup: imports initiatePayoutTransfer with mocked database", async () => {
@@ -66,9 +67,14 @@ test("setup: imports initiatePayoutTransfer with mocked database", async () => {
   try {
     const mod = await import("../src/lib/payout-dispatcher.ts");
     initiatePayoutTransfer = mod.initiatePayoutTransfer;
+    dispatchPayout = mod.dispatchPayout;
     assert.ok(
       typeof initiatePayoutTransfer === "function",
       "initiatePayoutTransfer must be exported",
+    );
+    assert.ok(
+      typeof dispatchPayout === "function",
+      "dispatchPayout must be exported",
     );
   } finally {
     Module._load = originalLoad;
@@ -173,6 +179,7 @@ function evaluateCondition(sql: string, params: any[], row: any): boolean {
 
 class MockDatabase {
   restaurants: any[] = [];
+  payoutAccounts: any[] = [];
   fundAccounts: any[] = [];
   instructions: any[] = [];
   events: any[] = [];
@@ -189,6 +196,7 @@ class MockDatabase {
 
   reset(): void {
     this.restaurants = [];
+    this.payoutAccounts = [];
     this.fundAccounts = [];
     this.instructions = [];
     this.events = [];
@@ -210,6 +218,25 @@ class MockDatabase {
       ...overrides,
     };
     this.restaurants.push(row);
+    return row;
+  }
+
+  seedPayoutAccount(overrides: Record<string, any> = {}): any {
+    const row: any = {
+      id: 1,
+      restaurantId: 1,
+      method: "upi",
+      encryptedDestination: "enc_test",
+      maskedLabel: "UPI al***@okaxis",
+      reference: "po_test_ref",
+      status: "configured",
+      destinationFingerprint: "fp_test_123",
+      destinationFingerprintKeyVersion: 1,
+      destinationVersion: 1,
+      bankPayoutMode: null,
+      ...overrides,
+    };
+    this.payoutAccounts.push(row);
     return row;
   }
 
@@ -277,6 +304,7 @@ class MockDatabase {
   transaction<T>(callback: (tx: MockDatabase) => Promise<T>): Promise<T> {
     // Snapshot all stores for rollback on failure
     const restaurantsSnap = JSON.parse(JSON.stringify(this.restaurants));
+    const payoutAccountsSnap = JSON.parse(JSON.stringify(this.payoutAccounts));
     const fundAccountsSnap = JSON.parse(JSON.stringify(this.fundAccounts));
     const instructionsSnap = JSON.parse(JSON.stringify(this.instructions));
     const eventsSnap = JSON.parse(JSON.stringify(this.events));
@@ -292,6 +320,7 @@ class MockDatabase {
       (error) => {
         // Rollback on failure
         this.restaurants = restaurantsSnap;
+        this.payoutAccounts = payoutAccountsSnap;
         this.fundAccounts = fundAccountsSnap;
         this.instructions = instructionsSnap;
         this.events = eventsSnap;
@@ -356,6 +385,7 @@ class MockDatabase {
   private rowsForTable(table: any): any[] {
     if (table && "payoutReference" in table) return this.instructions;
     if (table && "slug" in table) return this.restaurants;
+    if (table && "maskedLabel" in table) return this.payoutAccounts;
     if (table && "fundAccountId" in table) return this.fundAccounts;
     if (table && "payoutId" in table) return this.events;
     if (table && "entryType" in table) return this.ledger;
@@ -366,6 +396,7 @@ class MockDatabase {
   private tableName(table: any): string {
     if (table && "payoutReference" in table) return "marketplacePayoutInstructions";
     if (table && "slug" in table) return "restaurants";
+    if (table && "maskedLabel" in table) return "merchantPayoutAccounts";
     if (table && "fundAccountId" in table) return "merchantPayoutRazorpayxFundAccounts";
     if (table && "payoutId" in table) return "marketplacePayoutEvents";
     if (table && "entryType" in table) return "settlementLedgerEntries";
@@ -691,5 +722,117 @@ test(
         error instanceof Error &&
         error.message === "Payout instruction po_nonexistent not found.",
     );
+  },
+);
+
+test(
+  "9. Stale destination version is rejected without inserting instructions or events",
+  async () => {
+    mockDb.reset();
+    mockDb.seedRestaurant({ id: 1, slug: "restaurant-1", name: "Test Restaurant" });
+    mockDb.seedPayoutAccount({ destinationVersion: 2 });
+    mockDb.seedFundAccount({
+      selectionStatus: "current",
+      fundAccountId: "fa_current_1",
+      destinationVersion: 1,
+    });
+
+    await assert.rejects(
+      dispatchPayout(baseDispatchInput({ batchId: "batch-1" })),
+      (error: unknown) =>
+        error instanceof Error &&
+        error.message ===
+          "Current beneficiary for restaurant 1 does not match the saved payout account.",
+    );
+
+    assert.equal(mockDb.instructions.length, 0);
+    assert.equal(mockDb.events.length, 0);
+    assert.equal(mockDb.ledger.length, 0);
+    assert.equal(mockDb.audit.length, 0);
+  },
+);
+
+test(
+  "10. Destination fingerprint mismatch is rejected without inserting instructions or events",
+  async () => {
+    mockDb.reset();
+    mockDb.seedRestaurant({ id: 1, slug: "restaurant-1", name: "Test Restaurant" });
+    mockDb.seedPayoutAccount({ destinationFingerprint: "fp_saved_new" });
+    mockDb.seedFundAccount({
+      selectionStatus: "current",
+      fundAccountId: "fa_current_1",
+      destinationFingerprint: "fp_test_123",
+    });
+
+    await assert.rejects(
+      dispatchPayout(baseDispatchInput({ batchId: "batch-1" })),
+      (error: unknown) =>
+        error instanceof Error &&
+        error.message ===
+          "Current beneficiary for restaurant 1 does not match the saved payout account.",
+    );
+
+    assert.equal(mockDb.instructions.length, 0);
+    assert.equal(mockDb.events.length, 0);
+    assert.equal(mockDb.ledger.length, 0);
+    assert.equal(mockDb.audit.length, 0);
+  },
+);
+
+test(
+  "11. Matching current destination is accepted and creates the instruction",
+  async () => {
+    mockDb.reset();
+    mockDb.seedRestaurant({ id: 1, slug: "restaurant-1", name: "Test Restaurant" });
+    mockDb.seedPayoutAccount();
+    mockDb.seedFundAccount({ selectionStatus: "current", fundAccountId: "fa_current_1" });
+
+    const result = await dispatchPayout(baseDispatchInput({ batchId: "batch-1" }));
+    assert.equal(result.status, "created");
+    assert.match(result.payoutReference, /^po_/);
+    assert.equal(mockDb.instructions.length, 1);
+    assert.equal(mockDb.instructions[0].destinationVersion, 1);
+    assert.equal(mockDb.instructions[0].destinationFingerprint, "fp_test_123");
+    assert.equal(mockDb.events.length, 1);
+    assert.equal(mockDb.ledger.length, 1);
+    assert.equal(mockDb.audit.length, 1);
+    assert.deepEqual(mockDb.lockOrder, [
+      { table: "restaurants", mode: "update" },
+      { table: "merchantPayoutAccounts", mode: "update" },
+      { table: "merchantPayoutRazorpayxFundAccounts", mode: "update" },
+    ]);
+  },
+);
+
+test(
+  "12. Missing payout account or fingerprint key version is rejected",
+  async () => {
+    mockDb.reset();
+    mockDb.seedRestaurant({ id: 1, slug: "restaurant-1", name: "Test Restaurant" });
+    mockDb.seedFundAccount({ selectionStatus: "current", fundAccountId: "fa_current_1" });
+
+    await assert.rejects(
+      dispatchPayout(baseDispatchInput({ batchId: "batch-1" })),
+      (error: unknown) =>
+        error instanceof Error &&
+        error.message === "Payout account for restaurant 1 not found.",
+    );
+    assert.equal(mockDb.instructions.length, 0);
+    assert.equal(mockDb.events.length, 0);
+
+    mockDb.reset();
+    mockDb.seedRestaurant({ id: 1, slug: "restaurant-1", name: "Test Restaurant" });
+    mockDb.seedPayoutAccount({ destinationFingerprintKeyVersion: null });
+    mockDb.seedFundAccount({ selectionStatus: "current", fundAccountId: "fa_current_1" });
+
+    await assert.rejects(
+      dispatchPayout(baseDispatchInput({ batchId: "batch-1" })),
+      (error: unknown) =>
+        error instanceof Error &&
+        error.message ===
+          "Current beneficiary for restaurant 1 does not match the saved payout account.",
+    );
+    assert.equal(mockDb.instructions.length, 0);
+    assert.equal(mockDb.events.length, 0);
   },
 );

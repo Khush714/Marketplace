@@ -1,4 +1,5 @@
 import { createHash, createHmac, createCipheriv, randomBytes } from "node:crypto";
+import type { MerchantPayoutInput } from "./merchant-compliance";
 
 /**
  * Pure helpers for RazorpayX payout beneficiary lifecycle.
@@ -25,19 +26,21 @@ export function computeRequestBodyHash(body: string): string {
 export function resolvePayoutEncryptionKey(): Buffer | null {
   const key = process.env.PAYOUT_ENVELOPE_KEY_V1;
   if (!key || key.trim() === "") return null;
-  return Buffer.from(key, "utf8");
+  const keyBytes = Buffer.from(key, "utf8");
+  return keyBytes.length === 32 ? keyBytes : null;
 }
 
 /**
  * Resolve the dedicated contact identity HMAC key.
  *
  * Separate from the encryption key. Only PAYOUT_CONTACT_IDENTITY_KEY_V1 is accepted.
- * Returns null if no dedicated key is configured.
+ * Returns null if no dedicated key is configured or shorter than 32 UTF-8 bytes.
  */
 export function resolveContactIdentityKey(): Buffer | null {
   const key = process.env.PAYOUT_CONTACT_IDENTITY_KEY_V1;
   if (!key || key.trim() === "") return null;
-  return Buffer.from(key, "utf8");
+  const keyBytes = Buffer.from(key, "utf8");
+  return keyBytes.length >= 32 ? keyBytes : null;
 }
 
 /**
@@ -70,5 +73,62 @@ export function computeContactIdentityHash(
     contact: contact.contact,
     type: contact.type,
   }));
+  return hmac.digest("hex");
+}
+
+/**
+ * Key version for destination fingerprint HMAC.
+ */
+export const DESTINATION_FINGERPRINT_KEY_VERSION = 1;
+
+/**
+ * Resolve the dedicated destination fingerprint key.
+ *
+ * Only PAYOUT_DESTINATION_FINGERPRINT_KEY_V1 is accepted.
+ * PAYOUT_CONTACT_IDENTITY_KEY_V1, PAYOUT_ENVELOPE_KEY_V1, and webhook
+ * secrets are never used. Returns null if no dedicated key is configured
+ * or shorter than 32 UTF-8 bytes.
+ */
+export function resolveDestinationFingerprintKey(): Buffer | null {
+  const key = process.env.PAYOUT_DESTINATION_FINGERPRINT_KEY_V1;
+  if (!key || key.trim() === "") return null;
+  const keyBytes = Buffer.from(key, "utf8");
+  return keyBytes.length >= 32 ? keyBytes : null;
+}
+
+/**
+ * Canonicalize a normalized payout destination into a deterministic string
+ * for fingerprinting. Only safe identifiers are included; no raw secret
+ * material is ever logged or returned.
+ */
+function canonicalizeDestination(input: MerchantPayoutInput): string {
+  if (input.method === "upi") {
+    return JSON.stringify({ method: "upi", upiId: input.upiId });
+  }
+  return JSON.stringify({
+    method: "bank",
+    accountHolderName: input.accountHolderName,
+    accountNumber: input.accountNumber,
+    ifsc: input.ifsc,
+  });
+}
+
+/**
+ * Compute HMAC-SHA256 destination fingerprint using the dedicated key.
+ *
+ * Throws if the key is empty or not configured. Returns a hex digest;
+ * never returns or logs raw destination data or key material.
+ */
+export function computeDestinationFingerprint(
+  input: MerchantPayoutInput,
+  key: Buffer,
+): string {
+  if (!key || key.length === 0) {
+    throw new Error(
+      "Destination fingerprint key is not configured. Set PAYOUT_DESTINATION_FINGERPRINT_KEY_V1."
+    );
+  }
+  const hmac = createHmac("sha256", key);
+  hmac.update(canonicalizeDestination(input));
   return hmac.digest("hex");
 }

@@ -27,8 +27,9 @@ const Module = require("module").Module;
 const originalLoad = Module._load;
 
 // Shared mutable mock state
-let mockServiceBehavior: "success" | "error" = "success";
+let mockServiceBehavior: "success" | "error" | "non-error" = "success";
 let mockServiceErrorMessage: string = "Service error";
+let mockServiceNonErrorValue: any = null;
 let capturedInput: any = null;
 
 // ---------------------------------------------------------------------------
@@ -48,6 +49,9 @@ test("setup: mock service module and capture arguments", async () => {
           capturedInput = input;
           if (mockServiceBehavior === "error") {
             throw new Error(mockServiceErrorMessage);
+          }
+          if (mockServiceBehavior === "non-error") {
+            throw mockServiceNonErrorValue;
           }
           return { evidenceRowId: 1 };
         },
@@ -184,40 +188,50 @@ function makeRequest(body: Record<string, unknown>): NextRequest {
 function resetMock() {
   mockServiceBehavior = "success";
   mockServiceErrorMessage = "Service error";
+  mockServiceNonErrorValue = null;
   capturedInput = null;
 }
 
 test("invalid restaurantId is rejected", async () => {
-  resetMock();
-  const result = await postHandler(
-    makeRequest({ restaurantId: -1, contactReservationId: 10, evidenceNote: "test note" }),
-  );
-  assert.equal(result.status, 400);
-  const json = await result.json();
-  assert.equal(json.ok, false);
-  assert.ok(/restaurantId/.test(json.error));
+  for (const restaurantId of [-1, 0, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    resetMock();
+    const result = await postHandler(
+      makeRequest({ restaurantId, contactReservationId: 10, evidenceNote: "test note" }),
+    );
+    assert.equal(result.status, 400);
+    const json = await result.json();
+    assert.equal(json.ok, false);
+    assert.ok(/restaurantId/.test(json.error));
+    assert.equal(capturedInput, null, "service must not be invoked");
+  }
 });
 
 test("invalid contactReservationId is rejected", async () => {
-  resetMock();
-  const result = await postHandler(
-    makeRequest({ restaurantId: 1, contactReservationId: 0, evidenceNote: "test note" }),
-  );
-  assert.equal(result.status, 400);
-  const json = await result.json();
-  assert.equal(json.ok, false);
-  assert.ok(/contactReservationId/.test(json.error));
+  for (const contactReservationId of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    resetMock();
+    const result = await postHandler(
+      makeRequest({ restaurantId: 1, contactReservationId, evidenceNote: "test note" }),
+    );
+    assert.equal(result.status, 400);
+    const json = await result.json();
+    assert.equal(json.ok, false);
+    assert.ok(/contactReservationId/.test(json.error));
+    assert.equal(capturedInput, null, "service must not be invoked");
+  }
 });
 
 test("invalid fundAccountReservationId is rejected", async () => {
-  resetMock();
-  const result = await postHandler(
-    makeRequest({ restaurantId: 1, fundAccountReservationId: -3, evidenceNote: "test note" }),
-  );
-  assert.equal(result.status, 400);
-  const json = await result.json();
-  assert.equal(json.ok, false);
-  assert.ok(/fundAccountReservationId/.test(json.error));
+  for (const fundAccountReservationId of [-3, 0, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    resetMock();
+    const result = await postHandler(
+      makeRequest({ restaurantId: 1, fundAccountReservationId, evidenceNote: "test note" }),
+    );
+    assert.equal(result.status, 400);
+    const json = await result.json();
+    assert.equal(json.ok, false);
+    assert.ok(/fundAccountReservationId/.test(json.error));
+    assert.equal(capturedInput, null, "service must not be invoked");
+  }
 });
 
 test("neither selector supplied → rejected", async () => {
@@ -325,14 +339,14 @@ test("correct arguments reach the selection service", async () => {
 test("service errors are handled safely", async () => {
   resetMock();
   mockServiceBehavior = "error";
-  mockServiceErrorMessage = "Reservation not found";
+  mockServiceErrorMessage = "Contact reservation 10 not found for restaurant 1.";
   const result = await postHandler(
     makeRequest({ restaurantId: 1, contactReservationId: 10, evidenceNote: "test note" }),
   );
   assert.equal(result.status, 400);
   const json = await result.json();
   assert.equal(json.ok, false);
-  assert.ok(/Reservation not found/.test(json.error));
+  assert.equal(json.error, "Contact reservation 10 not found for restaurant 1.");
 });
 
 test("success response uses no-store", async () => {
@@ -347,7 +361,7 @@ test("success response uses no-store", async () => {
 test("error response uses no-store", async () => {
   resetMock();
   mockServiceBehavior = "error";
-  mockServiceErrorMessage = "Restaurant not found";
+  mockServiceErrorMessage = "Restaurant 1 not found.";
   const result = await postHandler(
     makeRequest({ restaurantId: 1, contactReservationId: 10, evidenceNote: "test note" }),
   );
@@ -355,5 +369,63 @@ test("error response uses no-store", async () => {
   assert.equal(result.headers.get("cache-control"), "no-store");
   const json = await result.json();
   assert.equal(json.ok, false);
-  assert.ok(/Restaurant not found/.test(json.error));
+  assert.ok(/Restaurant 1 not found/.test(json.error));
+});
+
+test("evidence row insert failure returns generic failure", async () => {
+  resetMock();
+  mockServiceBehavior = "error";
+  mockServiceErrorMessage = "Evidence row insert returned no row.";
+  const result = await postHandler(
+    makeRequest({ restaurantId: 1, contactReservationId: 10, evidenceNote: "test note" }),
+  );
+  assert.equal(result.status, 400);
+  assert.equal(result.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await result.json(), { ok: false, error: "Evidence recording failed." });
+});
+
+test("recognized domain error from the service is preserved", async () => {
+  resetMock();
+  mockServiceBehavior = "error";
+  mockServiceErrorMessage = "Contact reservation 10 not found for restaurant 1.";
+  const result = await postHandler(
+    makeRequest({ restaurantId: 1, contactReservationId: 10, evidenceNote: "test note" }),
+  );
+  assert.equal(result.status, 400);
+  assert.deepEqual(await result.json(), {
+    ok: false,
+    error: "Contact reservation 10 not found for restaurant 1.",
+  });
+});
+
+test("unrecognized service error returns generic failure without leaking connection string", async () => {
+  resetMock();
+  const sensitiveDetail = "Database connection failed: postgresql://user:secret@internal-host/private";
+  mockServiceBehavior = "error";
+  mockServiceErrorMessage = sensitiveDetail;
+  const result = await postHandler(
+    makeRequest({ restaurantId: 1, contactReservationId: 10, evidenceNote: "test note" }),
+  );
+  assert.equal(result.status, 400);
+  assert.equal(result.headers.get("cache-control"), "no-store");
+  const bodyText = await result.text();
+  assert.deepEqual(JSON.parse(bodyText), { ok: false, error: "Evidence recording failed." });
+  assert.equal(bodyText.includes("secret"), false, "response body must not expose the password");
+  assert.equal(bodyText.includes("internal-host"), false, "response body must not expose the host");
+  assert.equal(bodyText.includes("postgresql://"), false, "response body must not expose the connection string");
+});
+
+test("non-Error thrown value returns generic failure", async () => {
+  resetMock();
+  const sensitiveDetail = "postgresql://user:secret@internal-host/private";
+  mockServiceBehavior = "non-error";
+  mockServiceNonErrorValue = { detail: sensitiveDetail };
+  const result = await postHandler(
+    makeRequest({ restaurantId: 1, contactReservationId: 10, evidenceNote: "test note" }),
+  );
+  assert.equal(result.status, 400);
+  assert.equal(result.headers.get("cache-control"), "no-store");
+  const bodyText = await result.text();
+  assert.deepEqual(JSON.parse(bodyText), { ok: false, error: "Evidence recording failed." });
+  assert.equal(bodyText.includes(sensitiveDetail), false, "response body must not expose the thrown value");
 });
