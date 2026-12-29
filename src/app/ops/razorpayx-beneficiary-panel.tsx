@@ -239,6 +239,7 @@ export function RazorpayXBeneficiaryPanel({
         actions={
           <Button
             variant="secondary"
+            size="sm"
             onClick={() => void load()}
             disabled={!canAct || busy}
           >
@@ -344,6 +345,7 @@ export function RazorpayXBeneficiaryPanel({
                 </div>
                 <Button
                   variant="primary"
+                  className="disabled:!opacity-75 disabled:!saturate-50 disabled:!shadow-none"
                   onClick={() => void createContact()}
                   disabled={
                     !canAct ||
@@ -386,7 +388,7 @@ export function RazorpayXBeneficiaryPanel({
                 ) : null}
                 <div className="mb-3 flex items-center justify-between gap-3">
                   <p className="text-xs text-stone-500">Select an existing current contact.</p>
-                  <Button type="button" variant="secondary" onClick={() => void loadContacts()} disabled={!canAct || contactsBusy}>
+                  <Button type="button" variant="secondary" size="sm" className="shrink-0" onClick={() => void loadContacts()} disabled={!canAct || contactsBusy}>
                     {contactsBusy ? "Refreshing..." : "Refresh contacts"}
                   </Button>
                 </div>
@@ -411,6 +413,7 @@ export function RazorpayXBeneficiaryPanel({
                 </div>
                 <Button
                   variant="primary"
+                  className="disabled:!opacity-75 disabled:!saturate-50 disabled:!shadow-none"
                   onClick={() => void createFundAccount()}
                   disabled={
                     !canAct ||
