@@ -33,8 +33,6 @@ export function RazorpayXBeneficiaryPanel({
   const [creationBusy, setCreationBusy] = useState(false);
   const [creationError, setCreationError] = useState<string | null>(null);
   const [creationSuccess, setCreationSuccess] = useState(false);
-
-  const [contactPayoutAccountIdInput, setContactPayoutAccountIdInput] = useState("");
   const [contactNameInput, setContactNameInput] = useState("");
   const [contactTypeInput, setContactTypeInput] = useState("");
   const [contactEmailInput, setContactEmailInput] = useState("");
@@ -66,11 +64,6 @@ export function RazorpayXBeneficiaryPanel({
   const createContact = useCallback(async () => {
     if (!canAct || !restaurantId) return;
 
-    const parsedPayoutAccountId = Number(contactPayoutAccountIdInput);
-    if (!Number.isSafeInteger(parsedPayoutAccountId) || parsedPayoutAccountId <= 0) {
-      setContactCreationError("Invalid payout account ID.");
-      return;
-    }
     if (!contactNameInput || contactNameInput.trim().length === 0) {
       setContactCreationError("Contact name is required.");
       return;
@@ -91,7 +84,6 @@ export function RazorpayXBeneficiaryPanel({
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            payoutAccountId: parsedPayoutAccountId,
             localRequestId,
             restaurantId: Number(restaurantId),
             contact: {
@@ -110,7 +102,7 @@ export function RazorpayXBeneficiaryPanel({
       } else {
         setContactCreationSuccess(true);
         const refreshed = await loadContacts();
-        const newestCurrent = refreshed?.filter((contact) => contact.status === "current" && contact.contactId && contact.payoutAccountId === parsedPayoutAccountId).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+        const newestCurrent = refreshed?.filter((contact) => contact.status === "current" && contact.contactId).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
         if (newestCurrent) setContactRowIdInput(String(newestCurrent.id));
       }
     } catch (e) {
@@ -118,7 +110,7 @@ export function RazorpayXBeneficiaryPanel({
     } finally {
       setContactCreationBusy(false);
     }
-  }, [call, canAct, restaurantId, contactPayoutAccountIdInput, contactNameInput, contactTypeInput, contactEmailInput, contactNumberInput, contactReferenceInput, localRequestId, loadContacts]);
+  }, [call, canAct, restaurantId, contactNameInput, contactTypeInput, contactEmailInput, contactNumberInput, contactReferenceInput, localRequestId, loadContacts]);
 
   const createFundAccount = useCallback(async () => {
     if (!canAct || !restaurantId) return;
@@ -286,15 +278,7 @@ export function RazorpayXBeneficiaryPanel({
                 {contactCreationError ? (
                   <div className="mb-4 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-300">{contactCreationError}</div>
                 ) : null}
-                <Field label="Payout account ID" hint="Enter the ID of an existing payout account.">
-                  <Input
-                    value={contactPayoutAccountIdInput}
-                    onChange={(e) => setContactPayoutAccountIdInput(e.target.value.replace(/\D/g, "").slice(0, 10))}
-                    placeholder="e.g. 42"
-                    inputMode="numeric"
-                    aria-label="Payout account ID"
-                  />
-                </Field>
+                <p className="mb-3 text-xs text-stone-500">The payout account configured for this restaurant will be used automatically.</p>
                 <Field label="Contact name" hint="Full name of the contact.">
                   <Input
                     value={contactNameInput}
@@ -350,8 +334,6 @@ export function RazorpayXBeneficiaryPanel({
                   disabled={
                     !canAct ||
                     contactCreationBusy ||
-                    !Number.isSafeInteger(Number(contactPayoutAccountIdInput)) ||
-                    Number(contactPayoutAccountIdInput) <= 0 ||
                     !contactNameInput.trim() ||
                     !CONTACT_TYPES.includes(contactTypeInput)
                   }

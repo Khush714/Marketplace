@@ -10,7 +10,8 @@ import { buildRazorpayXContactRequest } from "@/lib/razorpayx-payouts-core";
 import { requireRazorpayXConfig } from "@/lib/razorpayx-payouts";
 import { db } from "@/db";
 import { and, desc, eq } from "drizzle-orm";
-import { merchantPayoutAccounts, merchantPayoutRazorpayxContacts } from "@/db/schema";
+import { merchantPayoutRazorpayxContacts } from "@/db/schema";
+import { getPayoutAccount } from "@/db/merchant-compliance";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -105,16 +106,6 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const payoutAccountId = typeof body.payoutAccountId === "number" && Number.isSafeInteger(body.payoutAccountId) && body.payoutAccountId > 0
-    ? body.payoutAccountId
-    : null;
-  if (!payoutAccountId) {
-    return NextResponse.json(
-      { ok: false, error: "Invalid payout account ID." },
-      { status: 400, headers: { "Cache-Control": "no-store" } },
-    );
-  }
-
   const rawLocalRequestId = typeof body.localRequestId === "string" ? body.localRequestId.trim() : "";
   if (!rawLocalRequestId || rawLocalRequestId.length > 128) {
     return NextResponse.json(
@@ -161,26 +152,18 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // Verify same-restaurant ownership: restaurantId and payoutAccountId must match
-  const [account] = await db
-    .select({ id: merchantPayoutAccounts.id })
-    .from(merchantPayoutAccounts)
-    .where(
-      and(
-        eq(merchantPayoutAccounts.id, payoutAccountId),
-        eq(merchantPayoutAccounts.restaurantId, restaurantId),
-      )
-    )
-    .limit(1);
-
-  if (!account) {
-    return NextResponse.json(
-      { ok: false, error: "Payout account does not belong to the specified restaurant." },
-      { status: 403, headers: { "Cache-Control": "no-store" } },
-    );
-  }
-
   try {
+    // Resolve the payout account from the authenticated/validated restaurant.
+    // Never trust an account ID supplied by the browser.
+    const account = await getPayoutAccount(restaurantId);
+    if (!account) {
+      return NextResponse.json(
+        { ok: false, error: "Payout account is not configured for this restaurant." },
+        { status: 404, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+    const payoutAccountId = account.id;
+
     // Build the contact create request to compute the exact body hash
     // before persisting the reservation.
     const config = requireRazorpayXConfig();

@@ -42,7 +42,9 @@ let capturedCreateContactAndBindInput: any = null;
 
 let postHandler: any;
 let getHandler: any;
-let mockAccountResult: any = null; // null means return empty array (no account found)
+let mockAccountResult: any = null; // GET contacts query mock
+let mockPayoutAccountResult: any = null;
+let mockGetPayoutAccountRestaurantId: number | null = null;
 let dbSelectCallCount = 0;
 let contactCreationServiceCallCount = 0;
 
@@ -58,6 +60,16 @@ test("setup: mock modules and import route handler", async () => {
     if (request === "@/lib/ops-auth") {
       return {
         authenticateMerchantPayoutOps: async (req: any) => mockAuthenticate(req),
+      };
+    }
+    if (request === "@/db/merchant-compliance") {
+      return {
+        getPayoutAccount: async (restaurantId: number) => {
+          mockGetPayoutAccountRestaurantId = restaurantId;
+          return mockPayoutAccountResult?.restaurantId === restaurantId
+            ? mockPayoutAccountResult
+            : null;
+        },
       };
     }
     if (request === "@/db") {
@@ -215,12 +227,10 @@ test("only name, type, email, contact, referenceId are forwarded", () => {
   );
 });
 
-test("payoutAccountId validated as positive safe integer", () => {
-  assert.match(
-    ROUTE_SOURCE,
-    /payoutAccountId/,
-    "route must read payoutAccountId",
-  );
+test("payout account is resolved server-side from the restaurant", () => {
+  assert.ok(ROUTE_SOURCE.includes("getPayoutAccount(restaurantId)"));
+  assert.ok(!ROUTE_SOURCE.includes("body.payoutAccountId"));
+  assert.ok(ROUTE_SOURCE.includes("Payout account is not configured for this restaurant."));
 });
 
 test("localRequestId validated as non-empty trimmed string max 128", () => {
@@ -300,6 +310,8 @@ function resetMocks() {
   capturedCreateContactReservationInput = null;
   capturedCreateContactAndBindInput = null;
   mockAccountResult = null;
+  mockPayoutAccountResult = null;
+  mockGetPayoutAccountRestaurantId = null;
   dbSelectCallCount = 0;
   contactCreationServiceCallCount = 0;
 }
@@ -340,7 +352,7 @@ test("owner-key restaurant ID overrides forged body ID", async () => {
   mockComputeRequestBodyHash = () => "hash_123";
   mockCreateContactReservation = async (input: any) => ({ id: 1, ...input });
   mockCreateContactAndBind = async (input: any) => ({ ok: true, reservationId: input.reservationId });
-  mockAccountResult = { id: 10, restaurantId: 1 };
+  mockPayoutAccountResult = { id: 10, restaurantId: 1 };
 
   const result = await postHandler(
     makeRequest(
@@ -382,7 +394,7 @@ test("ops-token requires valid restaurant ID", async () => {
   assert.equal(result.status, 400);
 });
 
-test("invalid payoutAccountId is rejected", async () => {
+test("missing configured payout account returns 404", async () => {
   resetMocks();
   mockAuthenticate = async () => ({ kind: "owner-key", restaurantId: 1 });
 
@@ -390,7 +402,9 @@ test("invalid payoutAccountId is rejected", async () => {
     makeRequest({ payoutAccountId: 0, localRequestId: "lr_1", contact: { name: "Test", type: "customer" } }),
     { "x-owner-key": "key_1", "x-restaurant-id": "1" },
   );
-  assert.equal(result.status, 400);
+  assert.equal(result.status, 404);
+  assert.equal(mockGetPayoutAccountRestaurantId, 1);
+  assert.equal(contactCreationServiceCallCount, 0);
 });
 
 test("unsafe integer restaurantId is rejected (ops-token)", async () => {
@@ -404,44 +418,21 @@ test("unsafe integer restaurantId is rejected (ops-token)", async () => {
   assert.equal(result.status, 400);
 });
 
-test("unsafe integer payoutAccountId is rejected", async () => {
+test("unconfigured payout account returns 404 before service calls", async () => {
   resetMocks();
   mockAuthenticate = async () => ({ kind: "owner-key", restaurantId: 1 });
-
-  const result = await postHandler(
-    makeRequest({ payoutAccountId: Number.MAX_SAFE_INTEGER + 1, localRequestId: "lr_1", contact: { name: "Test", type: "customer" } }),
-    { "x-owner-key": "key_1", "x-restaurant-id": "1" },
-  );
-  assert.equal(result.status, 400);
-});
-
-test("foreign payout account returns 403 before service calls", async () => {
-  resetMocks();
-  mockAuthenticate = async () => ({ kind: "owner-key", restaurantId: 1 });
-  mockRequireRazorpayXConfig = () => ({ keyId: "rk_test", keySecret: "sk_test", accountNumber: "acc_test", baseUrl: "https://api.razorpay.com/v1", webhookSecret: null });
-  mockBuildRazorpayXContactRequest = (input: any) => ({
-    method: "POST",
-    url: "https://api.razorpay.com/v1/contacts",
-    headers: { Authorization: "Basic test", "Content-Type": "application/json", Accept: "application/json" },
-    body: { name: input.contact.name, type: input.contact.type },
-  });
-  mockComputeRequestBodyHash = () => "hash_123";
-
-  // Configure DB mock to return no account (foreign payout account)
-  mockAccountResult = null;
 
   const result = await postHandler(
     makeRequest({ payoutAccountId: 99999, localRequestId: "lr_1", contact: { name: "Test", type: "customer" } }),
     { "x-owner-key": "key_1", "x-restaurant-id": "1" },
   );
-  assert.equal(result.status, 403);
+  assert.equal(result.status, 404);
   const json = await result.json();
   assert.equal(json.ok, false);
-  assert.equal(json.error, "Payout account does not belong to the specified restaurant.");
-
-  // Service calls must NOT have been made
-  assert.equal(capturedCreateContactReservationInput, null, "createContactReservation must NOT be called");
-  assert.equal(capturedCreateContactAndBindInput, null, "createContactAndBind must NOT be called");
+  assert.equal(json.error, "Payout account is not configured for this restaurant.");
+  assert.equal(mockGetPayoutAccountRestaurantId, 1);
+  assert.equal(capturedCreateContactReservationInput, null);
+  assert.equal(capturedCreateContactAndBindInput, null);
 });
 
 test("whitespace-only localRequestId is rejected", async () => {
@@ -477,7 +468,7 @@ test("invalid type is rejected", async () => {
   assert.equal(result.status, 400);
 });
 
-test("foreign restaurant ID rejected before service calls", async () => {
+test("owner-key ignores forged payout account ID", async () => {
   resetMocks();
   mockAuthenticate = async () => ({ kind: "owner-key", restaurantId: 1 });
   mockRequireRazorpayXConfig = () => ({ keyId: "rk_test", keySecret: "sk_test", accountNumber: "acc_test", baseUrl: "https://api.razorpay.com/v1", webhookSecret: null });
@@ -490,20 +481,16 @@ test("foreign restaurant ID rejected before service calls", async () => {
   mockComputeRequestBodyHash = () => "hash_123";
   mockCreateContactReservation = async (input: any) => ({ id: 1, ...input });
   mockCreateContactAndBind = async () => ({ ok: true });
-  mockAccountResult = null;
+  mockPayoutAccountResult = { id: 10, restaurantId: 1 };
 
   const result = await postHandler(
-    makeRequest({ payoutAccountId: 1, localRequestId: "lr_1", contact: { name: "Test", type: "customer" } }),
+    makeRequest({ payoutAccountId: 99999, localRequestId: "lr_1", contact: { name: "Test", type: "customer" } }),
     { "x-owner-key": "key_1", "x-restaurant-id": "1" },
   );
-  assert.equal(result.status, 403);
-  const json = await result.json();
-  assert.equal(json.ok, false);
-  assert.equal(json.error, "Payout account does not belong to the specified restaurant.");
-
-  // Service calls must NOT have been made
-  assert.equal(capturedCreateContactReservationInput, null, "createContactReservation must NOT be called");
-  assert.equal(capturedCreateContactAndBindInput, null, "createContactAndBind must NOT be called");
+  assert.equal(result.status, 200);
+  assert.equal(mockGetPayoutAccountRestaurantId, 1);
+  assert.equal(capturedCreateContactReservationInput.payoutAccountId, 10);
+  assert.equal(capturedCreateContactAndBindInput.payoutAccountId, 10);
 });
 
 test("reservation created before createContactAndBind", async () => {
@@ -519,7 +506,7 @@ test("reservation created before createContactAndBind", async () => {
   mockComputeRequestBodyHash = () => "hash_123";
   mockCreateContactReservation = async (input: any) => ({ id: 1, ...input });
   mockCreateContactAndBind = async (input: any) => ({ ok: true, reservationId: input.reservationId });
-  mockAccountResult = { id: 10, restaurantId: 1 };
+  mockPayoutAccountResult = { id: 10, restaurantId: 1 };
 
   const result = await postHandler(
     makeRequest({ payoutAccountId: 1, localRequestId: "lr_1", contact: { name: "Test", type: "customer" } }),
@@ -529,7 +516,7 @@ test("reservation created before createContactAndBind", async () => {
 
   // Reservation created first
   assert.equal(capturedCreateContactReservationInput.restaurantId, 1);
-  assert.equal(capturedCreateContactReservationInput.payoutAccountId, 1);
+  assert.equal(capturedCreateContactReservationInput.payoutAccountId, 10);
   assert.equal(capturedCreateContactReservationInput.localRequestId, "lr_1");
   assert.equal(capturedCreateContactReservationInput.requestBodyHash, "hash_123");
 
@@ -551,7 +538,7 @@ test("correct tenant/account IDs passed to service", async () => {
   mockComputeRequestBodyHash = () => "hash_123";
   mockCreateContactReservation = async (input: any) => ({ id: 1, ...input });
   mockCreateContactAndBind = async (input: any) => ({ ok: true, reservationId: input.reservationId });
-  mockAccountResult = { id: 10, restaurantId: 42 };
+  mockPayoutAccountResult = { id: 10, restaurantId: 42 };
 
   const result = await postHandler(
     makeRequest({ payoutAccountId: 7, localRequestId: "lr_1", contact: { name: "Test", type: "customer" } }),
@@ -560,7 +547,7 @@ test("correct tenant/account IDs passed to service", async () => {
   assert.equal(result.status, 200);
 
   assert.equal(capturedCreateContactAndBindInput.restaurantId, 42);
-  assert.equal(capturedCreateContactAndBindInput.payoutAccountId, 7);
+  assert.equal(capturedCreateContactAndBindInput.payoutAccountId, 10);
 });
 
 test("sanitized contact passed to service", async () => {
@@ -580,7 +567,7 @@ test("sanitized contact passed to service", async () => {
     capturedContactInput = input.contact;
     return { ok: true, reservationId: input.reservationId };
   };
-  mockAccountResult = { id: 10, restaurantId: 1 };
+  mockPayoutAccountResult = { id: 10, restaurantId: 1 };
 
   await postHandler(
     makeRequest({
@@ -614,7 +601,7 @@ test("service errors do not leak internal details", async () => {
   mockCreateContactAndBind = async () => {
     throw new Error("Internal provider error details: secret_key=abc123");
   };
-  mockAccountResult = { id: 10, restaurantId: 1 };
+  mockPayoutAccountResult = { id: 10, restaurantId: 1 };
 
   const result = await postHandler(
     makeRequest({ payoutAccountId: 1, localRequestId: "lr_1", contact: { name: "Test", type: "customer" } }),
@@ -642,7 +629,7 @@ test("contact creation service exception returns generic failure without leaking
   mockCreateContactAndBind = async () => {
     throw new Error(`Unable to reach ${sensitiveDetail}`);
   };
-  mockAccountResult = { id: 10, restaurantId: 1 };
+  mockPayoutAccountResult = { id: 10, restaurantId: 1 };
 
   const result = await postHandler(
     makeRequest({ payoutAccountId: 1, localRequestId: "lr_1", contact: { name: "Test", type: "customer" } }),
@@ -671,7 +658,7 @@ test("reservation creation exception returns generic failure and never calls cre
     throw new Error(sensitiveDetail);
   };
   mockCreateContactAndBind = async () => ({ ok: true });
-  mockAccountResult = { id: 10, restaurantId: 1 };
+  mockPayoutAccountResult = { id: 10, restaurantId: 1 };
 
   const result = await postHandler(
     makeRequest({ payoutAccountId: 1, localRequestId: "lr_1", contact: { name: "Test", type: "customer" } }),
@@ -699,7 +686,7 @@ test("success response uses no-store", async () => {
   mockComputeRequestBodyHash = () => "hash_123";
   mockCreateContactReservation = async (input: any) => ({ id: 1, ...input });
   mockCreateContactAndBind = async () => ({ ok: true });
-  mockAccountResult = { id: 10, restaurantId: 1 };
+  mockPayoutAccountResult = { id: 10, restaurantId: 1 };
 
   const result = await postHandler(
     makeRequest({ payoutAccountId: 1, localRequestId: "lr_1", contact: { name: "Test", type: "customer" } }),
