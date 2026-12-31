@@ -114,7 +114,7 @@ export function MenuBrowser({
   return (
     <div className="min-w-0">
       {/* sticky category tabs + mobile filters */}
-      <div className="sticky top-[100px] z-30 -mx-4 bg-void/82 px-4 py-2.5 backdrop-blur-xl md:top-16 md:mx-0 md:rounded-full md:px-0 md:py-2">
+      <div className="restaurant-menu-category-bar sticky top-[100px] z-30 -mx-4 bg-void/82 px-4 py-2.5 backdrop-blur-xl md:top-16 md:mx-0 md:rounded-full md:px-0 md:py-2">
         <div className="mb-2 flex items-center gap-2 md:hidden">
           <label className="flex min-w-0 flex-1 items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-3 py-2">
             <Search className="size-4 shrink-0 text-cream-500" />
@@ -154,7 +154,7 @@ export function MenuBrowser({
               onClick={() => jumpTo(s.category)}
               aria-current={effectiveActive === s.category}
               className={cn(
-                "press shrink-0 rounded-full px-3.5 py-2 text-[13px] font-semibold transition-all duration-300",
+                "menu-category-tab press shrink-0 rounded-full px-3.5 py-2 text-[13px] font-semibold transition-all duration-300",
                 effectiveActive === s.category
                   ? "bg-gradient-to-b from-ember-400 to-chili-600 text-white shadow-glow"
                   : "bg-white/[0.05] text-cream-400 hover:bg-white/10 hover:text-cream-200",

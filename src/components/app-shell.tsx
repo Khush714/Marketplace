@@ -13,6 +13,7 @@ import { AnimatedPrice, RevealObserver } from "@/components/motion-primitives";
 import { useCart } from "@/lib/cart";
 import { useConsent } from "@/lib/consent";
 import { LEGAL_ROUTES } from "@/lib/site-legal";
+import { ThemeProvider } from "@/components/storefront-theme";
 
 const CART_BAR_HIDDEN = ["/cart", "/checkout"];
 
@@ -32,7 +33,8 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const hideCartBar = CART_BAR_HIDDEN.includes(pathname) || pathname.startsWith("/order/");
   return (
-    <div className="relative z-10 flex min-h-dvh flex-col">
+    <ThemeProvider>
+      <div className="relative z-10 flex min-h-dvh flex-col">
       <RevealObserver />
       <ScrollProgress />
       <SiteHeader />
@@ -42,7 +44,8 @@ export function AppShell({ children }: { children: ReactNode }) {
       <BottomNav />
       <CartConflictDialog />
       <SiteFooter />
-    </div>
+      </div>
+    </ThemeProvider>
   );
 }
 
@@ -65,7 +68,7 @@ function FloatingCartBar() {
           <ShoppingBag className="size-4.5 text-white" strokeWidth={2.2} />
           <span
             key={bump}
-            className="animate-jelly absolute -right-1.5 -top-1.5 grid min-w-[18px] place-items-center rounded-full bg-white px-1 py-px text-[10px] font-bold text-chili-600"
+            className="floating-cart-count animate-jelly absolute -right-1.5 -top-1.5 grid min-w-[18px] place-items-center rounded-full bg-white px-1 py-px text-[10px] font-bold text-chili-600"
           >
             {itemCount}
           </span>

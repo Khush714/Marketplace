@@ -137,7 +137,7 @@ export function HomeHero({ restaurantCount }: { restaurantCount: number }) {
         <button
           type="button"
           onClick={open}
-          className="press group relative flex w-full items-center gap-3 overflow-hidden rounded-2xl glass px-5 py-4 text-left transition-all duration-300 hover:bg-white/10"
+          className="hero-discover-trigger press group relative flex w-full items-center gap-3 overflow-hidden rounded-2xl glass px-5 py-4 text-left transition-all duration-300 hover:bg-white/10"
           style={cssVars({ animationDelay: "600ms" })}
         >
           <span className="absolute inset-0 rounded-2xl [background:radial-gradient(60%_120%_at_0%_50%,rgba(255,158,67,0.15),transparent_70%)]" />

@@ -170,7 +170,7 @@ export default async function HomePage(props: { searchParams: Promise<HomeSearch
         >
           <div className="absolute inset-0 bg-[radial-gradient(85%_130%_at_12%_40%,#3a1a0e_0%,#160b08_52%,#0c0705_100%)]" />
           <div className="relative grid items-center gap-4 md:grid-cols-[1.1fr_1fr]">
-            <div data-reveal="left" className="p-8 md:p-9">
+            <div data-reveal="left" className="editorial-promo-copy p-8 md:p-9">
               <p className="flex w-fit items-center gap-1.5 rounded-full bg-chili-500/18 px-3 py-1 text-[11px] font-bold uppercase tracking-[0.18em] text-chili-300">
                 <BadgePercent className="size-3.5" /> The Ember Drop
               </p>
@@ -227,7 +227,7 @@ export default async function HomePage(props: { searchParams: Promise<HomeSearch
                 className="sheen-band absolute inset-y-0 -left-1/3 w-1/3 opacity-0 group-hover:animate-sheen group-hover:opacity-100"
               />
             </div>
-            <div data-reveal="left" className="order-1 p-8 md:order-2 md:p-9">
+            <div data-reveal="left" className="editorial-promo-copy order-1 p-8 md:order-2 md:p-9">
               <p className="w-fit rounded-full bg-berry-400/15 px-3 py-1 text-[11px] font-bold uppercase tracking-[0.18em] text-berry-400">
                 Sweet endings
               </p>

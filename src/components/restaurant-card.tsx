@@ -160,7 +160,7 @@ export function RestaurantCard({
             {r.offer && (
               <div
                 className={cn(
-                  "absolute inset-x-0 bottom-0 flex items-center gap-1.5 bg-gradient-to-r from-chili-600/95 to-chili-500/80 backdrop-blur-sm",
+                  "restaurant-offer-ribbon absolute inset-x-0 bottom-0 flex items-center gap-1.5 bg-gradient-to-r from-chili-600/95 to-chili-500/80 backdrop-blur-sm",
                   compact ? "px-2 py-1 sm:px-3.5 sm:py-2" : "px-3.5 py-2",
                 )}
               >

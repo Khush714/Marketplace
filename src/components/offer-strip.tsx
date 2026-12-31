@@ -41,7 +41,7 @@ export function OfferStrip({
           <Link
             key={r.slug}
             href={withLoc(`/restaurants/${r.slug}`, localityKey)}
-            className="press flex shrink-0 snap-start items-center gap-2 rounded-full border border-chili-500/25 bg-chili-500/[0.08] px-3.5 py-2 text-xs font-semibold text-cream-100 transition-colors hover:bg-chili-500/15 md:py-2.5 md:text-sm"
+            className="offer-strip-card press flex shrink-0 snap-start items-center gap-2 rounded-full border border-chili-500/25 bg-chili-500/[0.08] px-3.5 py-2 text-xs font-semibold text-cream-100 transition-colors hover:bg-chili-500/15 md:py-2.5 md:text-sm"
           >
             <Percent className="size-3.5 shrink-0 text-chili-300" />
             <span className="max-w-[42vw] truncate md:max-w-[190px]">{r.offer}</span>

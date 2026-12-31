@@ -1080,7 +1080,7 @@ export default function CheckoutPage() {
                     "press flex items-start gap-3 rounded-2xl border p-4 text-left transition-all duration-200",
                     payChoice === c.id
                       ? "border-ember-400/50 bg-ember-400/8"
-                      : "border-white/10 bg-white/[0.03] hover:bg-white/[0.06]",
+                      : "border-white/20 bg-white/[0.07] text-cream-50 hover:border-white/30 hover:bg-white/[0.10]",
                   )}
                 >
                   <span
@@ -1195,7 +1195,7 @@ export default function CheckoutPage() {
               aria-controls="checkout-extras"
               className="press flex w-full items-center justify-between gap-3"
             >
-              <span className="flex min-w-0 items-center gap-2.5 font-display text-base font-bold text-cream-50">
+              <span className="checkout-theme-heading flex min-w-0 items-center gap-2.5 font-display text-base font-bold text-cream-50">
                 <Tag className="size-4 shrink-0 text-cream-400" /> Offers &amp; delivery note
               </span>
               <span className="flex shrink-0 items-center gap-2">
@@ -1588,7 +1588,7 @@ function TipSchedulePicker({
   const presets = [0, 2_000, 5_000, 10_000];
   return (
     <div className="glass rounded-3xl p-5">
-      <h2 className="font-display text-base font-bold text-cream-50">
+      <h2 className="checkout-theme-heading font-display text-base font-bold text-cream-50">
         Tip &amp; schedule <span className="ml-1 text-xs font-medium text-cream-500">optional</span>
       </h2>
       <p className="mt-1 text-[11px] text-cream-500">
@@ -1606,7 +1606,7 @@ function TipSchedulePicker({
               "press rounded-xl px-3 py-2 text-xs font-semibold transition-colors",
               tipChoice === value
                 ? "bg-ember-400/20 text-ember-300 ring-1 ring-ember-400/40"
-                : "bg-white/6 text-cream-400 hover:text-cream-100",
+                : "border border-white/20 bg-white/[0.08] text-cream-100 hover:border-white/30 hover:bg-white/[0.12]",
             )}
           >
             {value === 0 ? "No tip" : formatINR(value)}
@@ -1620,7 +1620,7 @@ function TipSchedulePicker({
             "press rounded-xl px-3 py-2 text-xs font-semibold transition-colors",
             tipChoice === -1
               ? "bg-ember-400/20 text-ember-300 ring-1 ring-ember-400/40"
-              : "bg-white/6 text-cream-400 hover:text-cream-100",
+              : "border border-white/20 bg-white/[0.08] text-cream-100 hover:border-white/30 hover:bg-white/[0.12]",
           )}
         >
           Custom
@@ -1717,7 +1717,7 @@ function CheckoutSummary({
   return (
     <div className="glass rounded-3xl p-5">
       <button type="button" onClick={onToggle} className="press flex w-full items-center justify-between">
-        <h2 className="font-display text-base font-bold text-cream-50">
+        <h2 className="checkout-theme-heading font-display text-base font-bold text-cream-50">
           Order summary
           <span className="ml-2 text-xs font-medium text-cream-500">{cart.itemCount} items</span>
         </h2>

@@ -1856,3 +1856,647 @@
   transform-origin: bottom;
   animation: grow-bar 0.8s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
+
+
+/* TUMPT customer storefront Day theme. Night remains the unchanged default. */
+.storefront-theme {
+  min-height: 100dvh;
+  background: var(--color-void);
+  color: var(--color-cream-50);
+}
+.storefront-theme[data-theme="day"] {
+  color-scheme: light;
+  --color-void: #f7f8f2;
+  --color-coal: #eef4ee;
+  --color-panel: #ffffff;
+  --color-cream-50: #173d2d;
+  --color-cream-200: #294c3b;
+  --color-cream-400: #52675b;
+  --color-cream-500: #687b70;
+  --color-cream-600: #84938a;
+  --color-chili-300: #24865f;
+  --color-chili-400: #24865f;
+  --color-chili-500: #24865f;
+  --color-chili-600: #1d704e;
+  --color-ember-300: #24865f;
+  --color-ember-400: #24865f;
+  --color-ember-500: #24865f;
+  --color-mint-400: #24865f;
+  --color-mint-500: #1d704e;
+  --shadow-lift: 0 12px 32px -12px rgb(23 61 45 / 0.14);
+  --shadow-float: 0 24px 64px -16px rgb(23 61 45 / 0.16);
+  --shadow-glow: 0 10px 36px -8px rgb(36 134 95 / 0.18);
+  --shadow-hairline: inset 0 0 0 1px rgb(23 61 45 / 0.10);
+  background: #f7f8f2;
+  color: #173d2d;
+}
+.storefront-theme[data-theme="day"] .glass {
+  background: rgb(255 255 255 / 0.88);
+  border: 1px solid rgb(36 134 95 / 0.12);
+  box-shadow: 0 4px 18px rgb(23 61 45 / 0.06);
+  backdrop-filter: blur(18px) saturate(1.15);
+  -webkit-backdrop-filter: blur(18px) saturate(1.15);
+}
+.storefront-theme[data-theme="day"] [class*="text-cream-"],
+.storefront-theme[data-theme="day"] [class*="text-ember-"],
+.storefront-theme[data-theme="day"] [class*="text-chili-"] {
+  color: var(--color-cream-50);
+}
+.storefront-theme[data-theme="day"] [class*="bg-white/"] {
+  background-color: rgb(23 61 45 / 0.035) !important;
+}
+.storefront-theme[data-theme="day"] [class*="border-white/"],
+.storefront-theme[data-theme="day"] [class*="ring-white/"] {
+  border-color: rgb(23 61 45 / 0.12) !important;
+  --tw-ring-color: rgb(23 61 45 / 0.12);
+}
+.storefront-theme[data-theme="day"] [class*="bg-ember-"],
+.storefront-theme[data-theme="day"] [class*="bg-chili-"] {
+  background-color: #24865f !important;
+}
+.storefront-theme[data-theme="day"] [class*="from-ember-"],
+.storefront-theme[data-theme="day"] [class*="via-chili-"],
+.storefront-theme[data-theme="day"] [class*="to-chili-"] {
+  --tw-gradient-from: #24865f var(--tw-gradient-from-position) !important;
+  --tw-gradient-via: #24865f var(--tw-gradient-via-position) !important;
+  --tw-gradient-to: #1d704e var(--tw-gradient-to-position) !important;
+}
+.storefront-theme[data-theme="day"] :focus-visible {
+  outline-color: #24865f;
+}
+
+
+/* Day theme must also recolor the document root behind the storefront. */
+html:has(.storefront-theme[data-theme="day"]) {
+  color-scheme: light;
+  background-color: #f7f8f2 !important;
+}
+body:has(.storefront-theme[data-theme="day"]) {
+  color-scheme: light;
+  background-color: #f7f8f2 !important;
+  color: #173d2d;
+}
+
+/* TUMPT Day theme — replace the global night ambience only while Day is active. */
+body:has(.storefront-theme[data-theme="day"]) .grain > div:first-child {
+  background: radial-gradient(
+    120% 90% at 50% 0%,
+    #ffffff 0%,
+    #f7f8f2 55%,
+    #edf4ee 100%
+  ) !important;
+}
+
+body:has(.storefront-theme[data-theme="day"]) .grain .ambient-aurora,
+body:has(.storefront-theme[data-theme="day"]) .grain .ambient-drift {
+  background-image: radial-gradient(
+    closest-side,
+    rgb(36 134 95 / 0.12),
+    transparent 72%
+  ) !important;
+}
+
+.storefront-theme[data-theme="day"] .hero-glow-blob {
+  background-image: radial-gradient(
+    closest-side,
+    rgb(36 134 95 / 0.14),
+    transparent 72%
+  ) !important;
+}
+
+/* Day mode: override the Tailwind background-image on the global ambient base. */
+html body:has(.storefront-theme[data-theme="day"]) .grain > div:first-child {
+  background-image: radial-gradient(
+    120% 90% at 50% 0%,
+    #ffffff 0%,
+    #f7f8f2 55%,
+    #edf4ee 100%
+  ) !important;
+}
+
+/* TUMPT Day theme: solid splash-green action and selected buttons. */
+.storefront-theme[data-theme="day"] button[class*="bg-gradient-to-"],
+.storefront-theme[data-theme="day"] button[class*="bg-ember-"],
+.storefront-theme[data-theme="day"] button[class*="bg-chili-"],
+.storefront-theme[data-theme="day"] button.glass-strong {
+  background: #24865f !important;
+  background-image: none !important;
+  border-color: #24865f !important;
+  color: #ffffff !important;
+}
+
+.storefront-theme[data-theme="day"] button[class*="bg-gradient-to-"] *,
+.storefront-theme[data-theme="day"] button[class*="bg-ember-"] *,
+.storefront-theme[data-theme="day"] button[class*="bg-chili-"] *,
+.storefront-theme[data-theme="day"] button.glass-strong * {
+  color: #ffffff !important;
+}
+
+/* TUMPT Day theme: solid splash-green action and selected buttons. */
+.storefront-theme[data-theme="day"] button[class*="bg-gradient-to-"],
+.storefront-theme[data-theme="day"] button[class*="bg-ember-"],
+.storefront-theme[data-theme="day"] button[class*="bg-chili-"],
+.storefront-theme[data-theme="day"] button.glass-strong {
+  background: #24865f !important;
+  background-image: none !important;
+  border-color: #24865f !important;
+  color: #ffffff !important;
+}
+
+.storefront-theme[data-theme="day"] button[class*="bg-gradient-to-"] *,
+.storefront-theme[data-theme="day"] button[class*="bg-ember-"] *,
+.storefront-theme[data-theme="day"] button[class*="bg-chili-"] *,
+.storefront-theme[data-theme="day"] button.glass-strong * {
+  color: #ffffff !important;
+}
+
+/* TUMPT Day theme: preserve green treatment only for primary and selected actions. */
+.storefront-theme[data-theme="day"] button[class*="bg-gradient-to-"],
+.storefront-theme[data-theme="day"] button[class*="bg-ember-"],
+.storefront-theme[data-theme="day"] button[class*="bg-chili-"],
+.storefront-theme[data-theme="day"] button.glass-strong {
+  background: #24865f !important;
+  background-color: #24865f !important;
+  background-image: none !important;
+  border-color: #24865f !important;
+  color: #ffffff !important;
+}
+
+.storefront-theme[data-theme="day"] button[class*="bg-gradient-to-"] *,
+.storefront-theme[data-theme="day"] button[class*="bg-ember-"] *,
+.storefront-theme[data-theme="day"] button[class*="bg-chili-"] *,
+.storefront-theme[data-theme="day"] button.glass-strong * {
+  color: #ffffff !important;
+}
+
+.storefront-theme[data-theme="day"] button[class*="bg-gradient-to-"]:hover,
+.storefront-theme[data-theme="day"] button[class*="bg-ember-"]:hover,
+.storefront-theme[data-theme="day"] button[class*="bg-chili-"]:hover,
+.storefront-theme[data-theme="day"] button.glass-strong:hover {
+  background: #1d704e !important;
+  border-color: #1d704e !important;
+}
+
+/* TUMPT Day theme: align storefront navigation and action links with splash green. */
+.storefront-theme[data-theme="day"] a[aria-label="Your orders"],
+.storefront-theme[data-theme="day"] a[aria-label="Profile"],
+.storefront-theme[data-theme="day"] a[aria-label^="Cart"],
+.storefront-theme[data-theme="day"] a[aria-label="Back to restaurants"],
+.storefront-theme[data-theme="day"] a[class*="bg-gradient-to-"],
+.storefront-theme[data-theme="day"] button[aria-label="Decrease quantity"],
+.storefront-theme[data-theme="day"] button[aria-label="Increase quantity"] {
+  background: #24865f !important;
+  background-color: #24865f !important;
+  background-image: none !important;
+  border-color: #24865f !important;
+  color: #ffffff !important;
+}
+
+.storefront-theme[data-theme="day"] a[aria-label="Your orders"] *,
+.storefront-theme[data-theme="day"] a[aria-label="Profile"] *,
+.storefront-theme[data-theme="day"] a[aria-label^="Cart"] *,
+.storefront-theme[data-theme="day"] a[aria-label="Back to restaurants"] *,
+.storefront-theme[data-theme="day"] a[class*="bg-gradient-to-"] *,
+.storefront-theme[data-theme="day"] button[aria-label="Decrease quantity"] *,
+.storefront-theme[data-theme="day"] button[aria-label="Increase quantity"] * {
+  color: #ffffff !important;
+  stroke: currentColor;
+}
+
+.storefront-theme[data-theme="day"] a[aria-label="Your orders"]:hover,
+.storefront-theme[data-theme="day"] a[aria-label="Profile"]:hover,
+.storefront-theme[data-theme="day"] a[aria-label^="Cart"]:hover,
+.storefront-theme[data-theme="day"] a[aria-label="Back to restaurants"]:hover,
+.storefront-theme[data-theme="day"] a[class*="bg-gradient-to-"]:hover,
+.storefront-theme[data-theme="day"] button[aria-label="Decrease quantity"]:hover,
+.storefront-theme[data-theme="day"] button[aria-label="Increase quantity"]:hover {
+  background: #1d704e !important;
+  background-color: #1d704e !important;
+  border-color: #1d704e !important;
+}
+
+/* TUMPT Day theme: pure white surfaces and black typography. */
+.storefront-theme[data-theme="day"] {
+  background: #ffffff !important;
+  color: #111111 !important;
+  --color-void: #ffffff;
+  --color-coal: #ffffff;
+  --color-panel: #ffffff;
+  --color-cream-50: #111111;
+  --color-cream-200: #222222;
+  --color-cream-400: #333333;
+  --color-cream-500: #444444;
+  --color-cream-600: #555555;
+}
+
+.storefront-theme[data-theme="day"] :is(
+  h1, h2, h3, h4, h5, h6, p, span, label, li, dt, dd,
+  strong, small, blockquote, a
+) {
+  color: #111111 !important;
+}
+
+.storefront-theme[data-theme="day"] .glass,
+.storefront-theme[data-theme="day"] .glass-strong {
+  background: #ffffff !important;
+  color: #111111 !important;
+}
+
+
+.storefront-theme[data-theme="day"] a[aria-label="Your orders"],
+.storefront-theme[data-theme="day"] a[aria-label="Profile"],
+.storefront-theme[data-theme="day"] a[aria-label^="Cart"],
+.storefront-theme[data-theme="day"] a[aria-label="Back to restaurants"],
+.storefront-theme[data-theme="day"] a[class*="bg-gradient-to-"],
+.storefront-theme[data-theme="day"] a[class*="bg-ember-"],
+.storefront-theme[data-theme="day"] a[class*="bg-chili-"] {
+  color: #ffffff !important;
+}
+
+.storefront-theme[data-theme="day"] {
+  color-scheme: light;
+}
+
+html:has(.storefront-theme[data-theme="day"]),
+body:has(.storefront-theme[data-theme="day"]) {
+  background: #ffffff !important;
+}
+
+/* Hero Discover: readable idle state, green hover state in Day theme. */
+.storefront-theme[data-theme="day"] .hero-discover-trigger {
+  background: #ffffff !important;
+  background-color: #ffffff !important;
+  color: #111111 !important;
+  border-color: rgb(36 134 95 / 0.18) !important;
+}
+.storefront-theme[data-theme="day"] .hero-discover-trigger > span:not(.sheen-band) {
+  color: #111111 !important;
+}
+.storefront-theme[data-theme="day"] .hero-discover-trigger > span:last-child {
+  background: rgb(36 134 95 / 0.10) !important;
+}
+.storefront-theme[data-theme="day"] .hero-discover-trigger > span:last-child svg,
+.storefront-theme[data-theme="day"] .hero-discover-trigger > svg {
+  color: #24865f !important;
+}
+.storefront-theme[data-theme="day"] .hero-discover-trigger:hover {
+  background: #24865f !important;
+  background-color: #24865f !important;
+  color: #ffffff !important;
+}
+.storefront-theme[data-theme="day"] .hero-discover-trigger:hover > span,
+.storefront-theme[data-theme="day"] .hero-discover-trigger:hover > span:last-child,
+.storefront-theme[data-theme="day"] .hero-discover-trigger:hover svg {
+  color: #ffffff !important;
+}
+.storefront-theme[data-theme="day"] .hero-discover-trigger:hover > span:last-child {
+  background: rgb(255 255 255 / 0.15) !important;
+}
+
+/* TUMPT Day theme: restore visibility of header and search icons. */
+
+/* Homepage Discover search icon */
+.storefront-theme[data-theme="day"] .hero-discover-trigger > svg {
+  color: #24865f !important;
+  stroke: #24865f !important;
+  opacity: 1 !important;
+  visibility: visible !important;
+}
+
+/* Header theme toggle */
+.storefront-theme[data-theme="day"] button[aria-label^="Switch to"] {
+  background: #ffffff !important;
+  background-color: #ffffff !important;
+  border: 1px solid rgb(36 134 95 / 0.22) !important;
+  color: #24865f !important;
+}
+.storefront-theme[data-theme="day"] button[aria-label^="Switch to"] svg {
+  color: #24865f !important;
+  stroke: #24865f !important;
+  opacity: 1 !important;
+  visibility: visible !important;
+}
+
+/* Header notification bell */
+.storefront-theme[data-theme="day"] button[aria-label^="Notifications"] {
+  background: #ffffff !important;
+  background-color: #ffffff !important;
+  border: 1px solid rgb(36 134 95 / 0.22) !important;
+  color: #24865f !important;
+}
+.storefront-theme[data-theme="day"] button[aria-label^="Notifications"] svg {
+  color: #24865f !important;
+  stroke: #24865f !important;
+  opacity: 1 !important;
+  visibility: visible !important;
+}
+
+/* Crave logo flame mark and wordmark */
+.storefront-theme[data-theme="day"] a[aria-label="Crave home"] > span:first-child {
+  background: #24865f !important;
+  background-image: none !important;
+}
+.storefront-theme[data-theme="day"] a[aria-label="Crave home"] > span:first-child svg {
+  color: #ffffff !important;
+  stroke: #ffffff !important;
+  opacity: 1 !important;
+  visibility: visible !important;
+}
+.storefront-theme[data-theme="day"] a[aria-label="Crave home"] > span:last-child {
+  color: #111111 !important;
+}
+.storefront-theme[data-theme="day"] a[aria-label="Crave home"] > span:last-child span {
+  color: #24865f !important;
+}
+
+/* Day theme: compact, readable delivery-address control. */
+.storefront-theme[data-theme="day"] button[aria-label="Change delivery address"] {
+  background: #ffffff !important;
+  background-color: #ffffff !important;
+  background-image: none !important;
+  border: 1px solid rgb(36 134 95 / 0.18) !important;
+  color: #111111 !important;
+  min-width: 0;
+}
+
+.storefront-theme[data-theme="day"] button[aria-label="Change delivery address"] > svg {
+  color: #24865f !important;
+  stroke: #24865f !important;
+  flex-shrink: 0;
+}
+
+.storefront-theme[data-theme="day"] button[aria-label="Change delivery address"] span,
+.storefront-theme[data-theme="day"] button[aria-label="Change delivery address"] span span {
+  color: #111111 !important;
+}
+
+.storefront-theme[data-theme="day"] button[aria-label="Change delivery address"] span span svg {
+  color: #24865f !important;
+  stroke: #24865f !important;
+}
+
+.storefront-theme[data-theme="day"] button[aria-label="Change delivery address"]:hover {
+  background: #f1f7f3 !important;
+  background-color: #f1f7f3 !important;
+  border-color: #24865f !important;
+}
+
+@media (max-width: 767px) {
+  .storefront-theme[data-theme="day"] button[aria-label="Change delivery address"] > span {
+    min-width: 0;
+    max-width: min(58vw, 190px);
+  }
+
+  .storefront-theme[data-theme="day"] button[aria-label="Change delivery address"] > span > span:first-child {
+    max-width: 180px !important;
+  }
+}
+
+@media (min-width: 768px) {
+  .storefront-theme[data-theme="day"] button[aria-label="Change delivery address"] > span {
+    min-width: 0;
+    max-width: 220px;
+  }
+
+  .storefront-theme[data-theme="day"] button[aria-label="Change delivery address"] > span > span:first-child {
+    max-width: 220px !important;
+  }
+}
+
+/* Day theme: readable header search trigger. */
+.storefront-theme[data-theme="day"] .header-search-trigger {
+  background: #ffffff !important;
+  background-color: #ffffff !important;
+  background-image: none !important;
+  border: 1px solid rgb(36 134 95 / 0.20) !important;
+  color: #111111 !important;
+}
+.storefront-theme[data-theme="day"] .header-search-trigger > svg {
+  color: #24865f !important;
+  stroke: #24865f !important;
+}
+.storefront-theme[data-theme="day"] .header-search-trigger > span {
+  color: #333333 !important;
+}
+.storefront-theme[data-theme="day"] .header-search-trigger kbd {
+  background: #f1f7f3 !important;
+  border-color: rgb(36 134 95 / 0.25) !important;
+  color: #24865f !important;
+}
+.storefront-theme[data-theme="day"] .header-search-trigger:hover {
+  background: #24865f !important;
+  color: #ffffff !important;
+}
+.storefront-theme[data-theme="day"] .header-search-trigger:hover > svg,
+.storefront-theme[data-theme="day"] .header-search-trigger:hover > span,
+.storefront-theme[data-theme="day"] .header-search-trigger:hover kbd {
+  color: #ffffff !important;
+}
+
+/* Day theme: readable header search trigger. */
+.storefront-theme[data-theme="day"] .header-search-trigger {
+  background: #ffffff !important;
+  background-color: #ffffff !important;
+  background-image: none !important;
+  border: 1px solid rgb(36 134 95 / 0.20) !important;
+  color: #111111 !important;
+}
+.storefront-theme[data-theme="day"] .header-search-trigger > svg {
+  color: #24865f !important;
+  stroke: #24865f !important;
+  opacity: 1 !important;
+}
+.storefront-theme[data-theme="day"] .header-search-trigger > span {
+  color: #333333 !important;
+}
+.storefront-theme[data-theme="day"] .header-search-trigger kbd {
+  background: #f1f7f3 !important;
+  border-color: rgb(36 134 95 / 0.25) !important;
+  color: #24865f !important;
+}
+.storefront-theme[data-theme="day"] .header-search-trigger:hover {
+  background: #24865f !important;
+  color: #ffffff !important;
+}
+.storefront-theme[data-theme="day"] .header-search-trigger:hover > svg,
+.storefront-theme[data-theme="day"] .header-search-trigger:hover > span,
+.storefront-theme[data-theme="day"] .header-search-trigger:hover kbd {
+  color: #ffffff !important;
+}
+
+/* Keep header search icon visible on green hover. */
+.storefront-theme[data-theme="day"] .header-search-trigger:hover > svg {
+  color: #ffffff !important;
+  stroke: #ffffff !important;
+  opacity: 1 !important;
+  visibility: visible !important;
+}
+/* Day theme: readable offer cards. */
+.storefront-theme[data-theme="day"] .offer-strip-card {
+  background: #ffffff !important;
+  background-color: #ffffff !important;
+  background-image: none !important;
+  border-color: rgb(36 134 95 / 0.24) !important;
+  color: #111111 !important;
+}
+.storefront-theme[data-theme="day"] .offer-strip-card > span {
+  color: #222222 !important;
+}
+.storefront-theme[data-theme="day"] .offer-strip-card > span:last-of-type {
+  color: #555555 !important;
+}
+.storefront-theme[data-theme="day"] .offer-strip-card > svg {
+  color: #24865f !important;
+  stroke: #24865f !important;
+}
+.storefront-theme[data-theme="day"] .offer-strip-card:hover {
+  background: #f1f7f3 !important;
+  background-color: #f1f7f3 !important;
+}
+
+/* Day theme: visible cart-count numbers. */
+.storefront-theme[data-theme="day"] .header-cart-count,
+.storefront-theme[data-theme="day"] .floating-cart-count {
+  background: #24865f !important;
+  background-color: #24865f !important;
+  background-image: none !important;
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+  border: 1px solid #ffffff !important;
+  opacity: 1 !important;
+  visibility: visible !important;
+}
+/* Day theme: white cart-count badges with green numbers. */
+.storefront-theme[data-theme="day"] .header-cart-count,
+.storefront-theme[data-theme="day"] .floating-cart-count {
+  background: #ffffff !important;
+  background-color: #ffffff !important;
+  background-image: none !important;
+  color: #24865f !important;
+  -webkit-text-fill-color: #24865f !important;
+  border: 1px solid #24865f !important;
+}
+
+/* Day theme: keep restaurant-card offer ribbons legible. */
+.storefront-theme[data-theme="day"] .restaurant-offer-ribbon {
+  background: #24865f !important;
+  background-color: #24865f !important;
+  background-image: none !important;
+  color: #ffffff !important;
+}
+.storefront-theme[data-theme="day"] .restaurant-offer-ribbon > svg,
+.storefront-theme[data-theme="day"] .restaurant-offer-ribbon > span {
+  color: #ffffff !important;
+  stroke: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+}
+
+/* Day theme: preserve readable text on dark editorial promotion cards. */
+.storefront-theme[data-theme="day"] .editorial-promo-copy :is(p, h2) {
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff;
+}
+.storefront-theme[data-theme="day"] .editorial-promo-copy > p:first-child {
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+}
+.storefront-theme[data-theme="day"] .editorial-promo-copy h2 > span {
+  color: transparent !important;
+  -webkit-text-fill-color: transparent !important;
+}
+.storefront-theme[data-theme="day"] .editorial-promo-copy > span {
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+}
+.storefront-theme[data-theme="day"] .editorial-promo-copy svg {
+  color: #ffffff !important;
+  stroke: #ffffff !important;
+}
+
+/* Day theme: keep the customer header light while scrolling. */
+.storefront-theme[data-theme="day"] .customer-site-header.bg-void\/75 {
+  background: rgb(255 255 255 / 0.94) !important;
+  background-color: rgb(255 255 255 / 0.94) !important;
+  background-image: none !important;
+  border-bottom-color: rgb(36 134 95 / 0.14) !important;
+  color: #111111 !important;
+  box-shadow: 0 8px 24px rgb(23 61 45 / 0.08) !important;
+  -webkit-backdrop-filter: blur(24px);
+  backdrop-filter: blur(24px);
+}
+
+/* Day theme: keep restaurant menu category navigation light while sticky. */
+.storefront-theme[data-theme="day"] .restaurant-menu-category-bar {
+  background: rgb(255 255 255 / 0.96) !important;
+  background-color: rgb(255 255 255 / 0.96) !important;
+  background-image: none !important;
+  border: 1px solid rgb(36 134 95 / 0.14);
+  box-shadow: 0 8px 24px rgb(23 61 45 / 0.07);
+  -webkit-backdrop-filter: blur(24px);
+  backdrop-filter: blur(24px);
+}
+
+/* Day theme: readable restaurant menu category tabs in every state. */
+.storefront-theme[data-theme="day"] .menu-category-tab:not([aria-current="true"]) {
+  background: #ffffff !important;
+  background-color: #ffffff !important;
+  background-image: none !important;
+  border: 1px solid rgb(36 134 95 / 0.22) !important;
+  color: #173d2d !important;
+  -webkit-text-fill-color: #173d2d !important;
+  box-shadow: none !important;
+}
+.storefront-theme[data-theme="day"] .menu-category-tab:not([aria-current="true"]) span {
+  color: #607568 !important;
+  -webkit-text-fill-color: #607568 !important;
+}
+.storefront-theme[data-theme="day"] .menu-category-tab[aria-current="true"] {
+  background: #24865f !important;
+  background-color: #24865f !important;
+  background-image: none !important;
+  border: 1px solid #24865f !important;
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+}
+.storefront-theme[data-theme="day"] .menu-category-tab[aria-current="true"] span {
+  color: rgb(255 255 255 / 0.8) !important;
+  -webkit-text-fill-color: rgb(255 255 255 / 0.8) !important;
+}
+.storefront-theme[data-theme="day"] .menu-category-tab:not([aria-current="true"]):hover {
+  background: #edf6f0 !important;
+  background-color: #edf6f0 !important;
+  color: #1d704e !important;
+  -webkit-text-fill-color: #1d704e !important;
+}
+.storefront-theme[data-theme="day"] .menu-category-tab:not([aria-current="true"]):hover span {
+  color: #1d704e !important;
+  -webkit-text-fill-color: #1d704e !important;
+}
+
+/* Day theme: keep the cart quantity number high-contrast. */
+.storefront-theme[data-theme="day"] .quantity-value {
+  background: #ffffff !important;
+  background-color: #ffffff !important;
+  color: #173d2d !important;
+  -webkit-text-fill-color: #173d2d !important;
+  opacity: 1 !important;
+  text-shadow: none !important;
+}
+
+/* Checkout headings: explicit colors in both storefront themes. */
+.storefront-theme[data-theme="night"] .checkout-theme-heading,
+.storefront-theme:not([data-theme="day"]) .checkout-theme-heading {
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+}
+
+.storefront-theme[data-theme="day"] .checkout-theme-heading {
+  color: #111111 !important;
+  -webkit-text-fill-color: #111111 !important;
+}
+
+/* Delivery details: white text in Day theme only. */
+.storefront-theme[data-theme="day"] .checkout-delivery-details :is(h2, p) {
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+}

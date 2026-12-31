@@ -110,7 +110,7 @@ export function AddButton({
       </button>
       <span
         key={qty}
-        className={cn("animate-count-pop grid min-w-6 place-items-center tabular-nums", compact ? "text-xs" : "text-sm")}
+        className={cn("quantity-value animate-count-pop grid min-w-7 place-items-center rounded-md bg-white px-1 py-0.5 text-center tabular-nums text-[#173d2d]", compact ? "text-xs" : "text-sm")}
       >
         {qty}
       </span>

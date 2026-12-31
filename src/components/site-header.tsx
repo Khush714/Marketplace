@@ -15,6 +15,7 @@ import { useProfileIdentity } from "@/lib/profile";
 import { avatarEmojiFor } from "@/lib/customer-avatar";
 import { cn } from "@/lib/domain";
 import { ReferralHeaderButton } from "@/components/referral-ui";
+import { StorefrontThemeToggle } from "@/components/storefront-theme";
 
 function SearchTrigger({ className }: { className?: string }) {
   const { open } = useSearch();
@@ -23,7 +24,7 @@ function SearchTrigger({ className }: { className?: string }) {
       type="button"
       onClick={open}
       className={cn(
-        "group flex items-center gap-2.5 rounded-full glass px-4 py-2.5 text-left transition-all duration-300",
+        "header-search-trigger group flex items-center gap-2.5 rounded-full glass px-4 py-2.5 text-left transition-all duration-300",
         "hover:bg-white/10 hover:shadow-hairline-bright press",
         className,
       )}
@@ -33,7 +34,7 @@ function SearchTrigger({ className }: { className?: string }) {
         <path d="m21 21-4.3-4.3" />
       </svg>
       <span className="flex-1 truncate text-sm text-cream-400 transition-colors group-hover:text-cream-200">
-        Search restaurants, dishes, cravings…
+        Search restaurants, dishes, cravings...
       </span>
       <kbd className="hidden rounded-md border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] font-medium text-cream-500 md:block">
         /
@@ -51,7 +52,7 @@ export function SiteHeader() {
   const avatarEmoji = signedIn ? avatarEmojiFor(account?.account?.avatar) : null;
   const { locality, detecting, notServed } = useLocation();
   const { selectedAddress, openAddressPicker } = useDeliveryAddress();
-  const place = detecting ? "Detecting…" : notServed ? "Select an area" : locality.name;
+  const place = detecting ? "Detectingâ€¦" : notServed ? "Select an area" : locality.name;
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 10);
@@ -67,7 +68,7 @@ export function SiteHeader() {
   return (
     <header
       className={cn(
-        "sticky top-0 z-50 transition-all duration-300",
+        "customer-site-header sticky top-0 z-50 transition-all duration-300",
         scrolled
           ? "border-b border-white/8 bg-void/75 shadow-lift backdrop-blur-2xl"
           : "border-b border-transparent bg-transparent",
@@ -88,6 +89,7 @@ export function SiteHeader() {
             </span>
           </button>
           <div className="flex items-center gap-1.5">
+            <StorefrontThemeToggle />
             <ReferralHeaderButton />
             <Link
               href="/orders"
@@ -138,6 +140,7 @@ export function SiteHeader() {
         <SearchTrigger className="hidden md:flex md:min-w-0 md:flex-1 md:max-w-md md:mx-auto" />
 
         <div className="hidden items-center gap-2.5 md:flex md:gap-2">
+          <StorefrontThemeToggle />
           <Link
             href="/orders"
             className="press flex items-center gap-1.5 rounded-full glass px-4 py-2 text-sm font-semibold text-cream-200 transition-colors hover:bg-white/10"
@@ -190,7 +193,7 @@ function HeaderCart({ itemCount, bump, labelled = false }: { itemCount: number; 
       {itemCount > 0 && (
         <span
           key={bump}
-          className="animate-scale-bump absolute -right-1 -top-1 grid min-w-[19px] place-items-center rounded-full bg-gradient-to-br from-ember-400 to-chili-600 px-1 py-0.5 text-[10px] font-bold text-white shadow-glow"
+          className="header-cart-count animate-scale-bump absolute -right-1 -top-1 grid min-w-[19px] place-items-center rounded-full bg-gradient-to-br from-ember-400 to-chili-600 px-1 py-0.5 text-[10px] font-bold text-white shadow-glow"
         >
           {itemCount}
         </span>
