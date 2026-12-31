@@ -2,9 +2,10 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { ArrowRight, ShoppingBag, TriangleAlert } from "lucide-react";
 import { BottomNav } from "@/components/bottom-nav";
+import { TumptSplash } from "@/components/tumpt-splash";
 import { EmberField } from "@/components/ember-field";
 import { ScrollProgress } from "@/components/scroll-progress";
 import { SiteHeader } from "@/components/site-header";
@@ -17,12 +18,19 @@ const CART_BAR_HIDDEN = ["/cart", "/checkout"];
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const hideCartBar = CART_BAR_HIDDEN.includes(pathname) || pathname.startsWith("/order/");
+  const [showLaunchSplash, setShowLaunchSplash] = useState(true);
 
-  // The privileged ops console supplies its own full-screen shell; storefront
-  // chrome (header, bottom nav, cart bar, legal footer) must not wrap it.
+  useEffect(() => {
+    if (pathname === "/ops" || pathname.startsWith("/ops/")) return;
+    const timer = window.setTimeout(() => setShowLaunchSplash(false), 1600);
+    return () => window.clearTimeout(timer);
+  }, [pathname]);
+
+  // The privileged Ops console keeps its own full-screen shell.
   if (pathname === "/ops" || pathname.startsWith("/ops/")) return <>{children}</>;
+  if (showLaunchSplash) return <TumptSplash />;
 
+  const hideCartBar = CART_BAR_HIDDEN.includes(pathname) || pathname.startsWith("/order/");
   return (
     <div className="relative z-10 flex min-h-dvh flex-col">
       <RevealObserver />

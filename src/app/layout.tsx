@@ -5,11 +5,12 @@ import { Suspense } from "react";
 import { Ambient } from "@/components/ambient";
 import { AppShell } from "@/components/app-shell";
 import { Providers } from "@/components/providers";
+import { TumptSplash } from "@/components/tumpt-splash";
 import { appOrigin } from "@/lib/app-url";
 import "./globals.css";
 
 function SuspenseFallback() {
-  return <div className="fixed inset-0 bg-void flex items-center justify-center" />;
+  return <TumptSplash />;
 }
 
 /* Fonts are self-hosted by `next/font`, which replaces the two `<link>`s this
