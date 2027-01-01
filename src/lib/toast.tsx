@@ -63,7 +63,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           <div
             key={t.id}
             className={cn(
-              "glass-strong pointer-events-auto flex w-full max-w-sm items-center gap-3 rounded-2xl px-4 py-3",
+              "customer-toast glass-strong pointer-events-auto flex w-full max-w-sm items-center gap-3 rounded-2xl px-4 py-3",
               "animate-pop-in",
             )}
           >
@@ -71,8 +71,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               {ICONS[t.kind]}
             </span>
             <div className="min-w-0">
-              <p className="truncate text-sm font-semibold text-cream-50">{t.title}</p>
-              {t.sub && <p className="truncate text-xs text-cream-400">{t.sub}</p>}
+              <p className="customer-toast-title truncate text-sm font-semibold text-cream-50">{t.title}</p>
+              {t.sub && <p className="customer-toast-sub truncate text-xs text-cream-400">{t.sub}</p>}
             </div>
           </div>
         ))}
