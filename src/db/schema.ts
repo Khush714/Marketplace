@@ -944,6 +944,30 @@ export const orders = pgTable(
   ],
 );
 
+/** Durable retry queue for Rider delivery-task creation after merchant acceptance. */
+export const riderDeliveryOutbox = pgTable(
+  "rider_delivery_outbox",
+  {
+    id: serial("id").primaryKey(),
+    orderId: integer("order_id").notNull().references(() => orders.id, { onDelete: "restrict" }),
+    restaurantId: integer("restaurant_id").notNull().references(() => restaurants.id, { onDelete: "restrict" }),
+    eventId: text("event_id").notNull().unique(),
+    status: text("status").notNull().default("PENDING"),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }),
+    lockedAt: timestamp("locked_at", { withTimezone: true }),
+    lastError: text("last_error"),
+    payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check("rider_delivery_outbox_attempts_nonnegative", sql`${t.attempts} >= 0`),
+    uniqueIndex("rider_delivery_outbox_order_unique").on(t.orderId),
+    index("rider_delivery_outbox_status_attempt_idx").on(t.status, t.nextAttemptAt),
+  ],
+);
+
 export const customerEmailNotifications = pgTable(
   "customer_email_notifications",
   {

@@ -1,7 +1,7 @@
 import "server-only";
 import { and, desc, eq, gte, ilike, inArray, lt, or, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { merchantOrderEvents, orders, restaurants } from "@/db/schema";
+import { merchantOrderEvents, orders, restaurants, riderDeliveryOutbox } from "@/db/schema";
 import { recordIntegrationAudit } from "@/db/queries";
 import { creditLoyaltyCompletion, reverseLoyaltyEarn } from "@/db/loyalty";
 import { settleReferralForOrder } from "@/db/referral-service";
@@ -179,6 +179,7 @@ export async function transitionMerchantOrder(input: {
   occurredAt?: Date;
   /** Pre-fetched order row to avoid a redundant SELECT inside the transaction. */
   currentOrder?: typeof orders.$inferSelect;
+  riderPickup?: { address: string; latitude: number | null; longitude: number | null };
 }): Promise<MerchantTransitionResult> {
   if (!TRANSITIONS[input.expectedStatus]?.includes(input.nextStatus)) return { ok: false, reason: "INVALID_TRANSITION" };
   // ACCEPT commits the prep time and lands in PREPARING; ACCEPTED is only a
@@ -244,6 +245,27 @@ export async function transitionMerchantOrder(input: {
         riderManaged: orders.riderManaged,
       });
     if (!updated) return { kind: "CONFLICT" } as const;
+
+    if (
+      input.expectedStatus === "PLACED" &&
+      input.nextStatus === "PREPARING" &&
+      current.merchantFulfilment === "delivery"
+    ) {
+      if (!input.riderPickup) {
+        throw new Error("Missing validated Rider pickup details for delivery acceptance.");
+      }
+      await tx.insert(riderDeliveryOutbox).values({
+        orderId: current.id,
+        restaurantId: input.restaurantId,
+        eventId: `savour_order_${current.id}`,
+        payload: {
+          pickupAddress: input.riderPickup.address,
+          pickupLatitude: input.riderPickup.latitude,
+          pickupLongitude: input.riderPickup.longitude,
+        },
+      }).onConflictDoNothing({ target: riderDeliveryOutbox.orderId });
+    }
+
     const eventReason = input.reason?.trim().slice(0, 250)
       || (acceptStartsPreparation ? "Order accepted and preparation started by merchant"
         : input.action === "MARK_READY" ? "Order marked ready by merchant" : "");
@@ -529,6 +551,7 @@ export async function applyMerchantOrderAction(input: {
   reference?: unknown;
   occurredAt?: unknown;
   idempotencyKey?: unknown;
+  riderPickup?: { address: string; latitude: number | null; longitude: number | null };
 }): Promise<MerchantOrderActionResult> {
   const orderCode = input.orderCode.trim();
   const idempotencyKey = typeof input.idempotencyKey === "string" && IDEMPOTENCY_KEY.test(input.idempotencyKey)
@@ -572,6 +595,24 @@ export async function applyMerchantOrderAction(input: {
     prepMinutes, reason, reference,
   });
   if (invalid) return { ok: false, reason: invalid };
+
+  const isDeliveryAcceptance =
+    expectedStatus === "PLACED" &&
+    resolved.nextStatus === "PREPARING" &&
+    current.merchantFulfilment === "delivery";
+
+  if (isDeliveryAcceptance) {
+    const pickup = input.riderPickup;
+    if (
+      !pickup ||
+      pickup.address.trim().length < 3 ||
+      pickup.address.trim().length > 300 ||
+      (pickup.latitude !== null && (!Number.isFinite(pickup.latitude) || pickup.latitude < -90 || pickup.latitude > 90)) ||
+      (pickup.longitude !== null && (!Number.isFinite(pickup.longitude) || pickup.longitude < -180 || pickup.longitude > 180))
+    ) {
+      return { ok: false, reason: "INVALID_INPUT" };
+    }
+  }
 
   if (resolved.action === "RECORD_BOOKING") {
     // Retrying the same reference is a no-op even if the client generated a
@@ -637,6 +678,7 @@ export async function applyMerchantOrderAction(input: {
       ...(reference ? { reference } : {}),
       ...(occurredAt ? { occurredAt } : {}),
       currentOrder: current,
+      ...(input.riderPickup ? { riderPickup: input.riderPickup } : {}),
     });
     if (!result.ok) return { ok: false, reason: result.reason };
     return { ok: true, duplicate: false, order: result.order };

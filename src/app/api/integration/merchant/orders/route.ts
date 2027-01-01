@@ -10,6 +10,7 @@ import {
   type MerchantOrderStatus,
 } from "@/db/merchant-orders";
 import { orders } from "@/db/schema";
+import { processRiderDeliveryOutboxForOrder } from "@/lib/rider-dispatch";
 import { db } from "@/db";
 import { guardBudget, readJsonBody } from "@/lib/abuse";
 import { authenticateMerchantApp, unauthenticatedMerchantApp } from "@/lib/merchant-app-auth";
@@ -155,6 +156,15 @@ export async function PATCH(req: NextRequest) {
       expectedStatus = currentOrder.merchantStatus as MerchantOrderStatus;
     }
 
+    const pickupAddress =
+      typeof record.pickupAddress === "string" ? record.pickupAddress.trim() : "";
+    const pickupLatitude =
+      typeof record.pickupLatitude === "number" && Number.isFinite(record.pickupLatitude)
+        ? record.pickupLatitude : null;
+    const pickupLongitude =
+      typeof record.pickupLongitude === "number" && Number.isFinite(record.pickupLongitude)
+        ? record.pickupLongitude : null;
+
     const result = await applyMerchantOrderAction({
       restaurantId: auth.restaurantId,
       orderCode,
@@ -166,12 +176,27 @@ export async function PATCH(req: NextRequest) {
       reference: record.reference,
       occurredAt: record.occurredAt,
       idempotencyKey: record.idempotencyKey,
+      riderPickup: {
+        address: pickupAddress,
+        latitude: pickupLatitude,
+        longitude: pickupLongitude,
+      },
     });
     if (!result.ok) return errorResponse(result.reason, origin);
+
+    const isAccept = record.action === "ACCEPT" || nextStatus === "PREPARING";
+    const riderHandoff = isAccept && result.order.fulfilment === "delivery"
+      ? await processRiderDeliveryOutboxForOrder({
+          restaurantId: auth.restaurantId,
+          orderCode,
+        })
+      : undefined;
+
     return cors(Response.json({
       ok: true,
       order: result.order,
       ...(result.duplicate ? { duplicate: true } : {}),
+      ...(riderHandoff ? { riderHandoff } : {}),
     }, { headers: { "Cache-Control": "no-store" } }), origin);
   } catch (err) {
     console.error("[merchant/orders] unexpected error:", err);

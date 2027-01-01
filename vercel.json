@@ -6,22 +6,31 @@
       "main": false
     }
   },
-  "crons": [
-    {
+  "schedules": {
+    "pos-drain": {
+      "schedule": "0 3 * * *",
       "path": "/api/cron/pos-drain",
-      "schedule": "0 3 * * *"
+      "requestMethod": "GET"
     },
-    {
+    "payments-drain": {
+      "schedule": "30 3 * * *",
       "path": "/api/cron/payments-drain",
-      "schedule": "30 3 * * *"
+      "requestMethod": "GET"
     },
-    {
+    "settlement-record-generate": {
+      "schedule": "30 11 * * *",
       "path": "/api/cron/settlement-record-generate",
-      "schedule": "30 11 * * *"
+      "requestMethod": "GET"
     },
-    {
+    "settlement-batch-generate": {
+      "schedule": "30 12 * * *",
       "path": "/api/cron/settlement-batch-generate",
-      "schedule": "30 12 * * *"
+      "requestMethod": "GET"
+    },
+    "rider-delivery-drain": {
+      "schedule": "*/15 * * * *",
+      "path": "/api/cron/rider-delivery-drain",
+      "requestMethod": "GET"
     }
-  ]
+  }
 }
