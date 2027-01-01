@@ -272,7 +272,7 @@ export function CustomerAuthDialog({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 16, scale: 0.98 }}
             transition={{ duration: 0.28, ease }}
-            className="relative w-full max-w-lg overflow-hidden rounded-t-[28px] border border-white/10 bg-[#141210]/95 shadow-2xl backdrop-blur-xl sm:rounded-[28px]"
+            className="relative max-h-[calc(100dvh-env(safe-area-inset-top))] w-full max-w-lg overflow-y-auto overscroll-contain rounded-t-[28px] border border-white/10 bg-[#141210]/95 pb-[env(safe-area-inset-bottom)] shadow-2xl backdrop-blur-xl sm:max-h-[90dvh] sm:rounded-[28px]"
           >
             <div className="relative overflow-hidden border-b border-white/8 bg-[radial-gradient(120%_120%_at_0%_0%,rgba(255,158,67,0.22),transparent_55%),radial-gradient(100%_120%_at_100%_0%,rgba(255,90,60,0.16),transparent_55%)] px-5 pb-5 pt-5 sm:px-6">
               <button
