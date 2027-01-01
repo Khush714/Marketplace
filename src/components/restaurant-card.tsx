@@ -137,7 +137,7 @@ export function RestaurantCard({
             {/* rating chip — a "New" pill until the listing has any reviews */}
             <div
               className={cn(
-                "absolute flex items-center gap-1 rounded-full bg-black/55 backdrop-blur-md transition-transform duration-500 group-hover:-translate-y-0.5",
+                "restaurant-rating-badge absolute flex items-center gap-1 rounded-full bg-black/55 backdrop-blur-md transition-transform duration-500 group-hover:-translate-y-0.5",
                 compact ? "left-1.5 top-1.5 px-1.5 py-0.5 sm:left-3 sm:top-3 sm:px-2 sm:py-1" : "left-3 top-3 px-2 py-1",
               )}
             >

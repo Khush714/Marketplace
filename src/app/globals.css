@@ -2505,3 +2505,12 @@ body:has(.storefront-theme[data-theme="day"]) {
   color: #ffffff !important;
   -webkit-text-fill-color: #ffffff !important;
 }
+/* Keep restaurant rating chips readable in the Day storefront theme. */
+.storefront-theme[data-theme="day"] .restaurant-rating-badge {
+  background-color: #242424 !important;
+}
+
+.storefront-theme[data-theme="day"] .restaurant-rating-badge span {
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+}
