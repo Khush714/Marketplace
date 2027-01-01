@@ -91,28 +91,8 @@ export function SiteHeader() {
           <div className="flex items-center gap-1.5">
             <StorefrontThemeToggle />
             <ReferralHeaderButton />
-            <Link
-              href="/orders"
-              aria-label="Your orders"
-              className="grid size-10 place-items-center rounded-full glass text-cream-300 press"
-            >
-              <ReceiptText className="size-5" />
-            </Link>
             <NotificationBell />
             {itemCount > 0 && <HeaderCart itemCount={itemCount} bump={bump} />}
-            <Link
-              href="/profile"
-              aria-label="Profile"
-              className="grid size-10 place-items-center rounded-full glass text-sm font-bold text-ember-300 press"
-            >
-              {signedIn ? (
-                <span className="text-xl leading-none" style={{ fontFamily: '"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif' }} aria-hidden>{avatarEmoji}</span>
-              ) : name ? (
-                name.slice(0, 1).toUpperCase()
-              ) : (
-                <CircleUserRound className="size-5 text-cream-300" />
-              )}
-            </Link>
           </div>
         </div>
 
