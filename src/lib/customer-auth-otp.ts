@@ -69,7 +69,7 @@ export function isCustomerAuthAvailable(): boolean {
 /** True when email OTP can operate in this environment. */
 export function isCustomerEmailAuthAvailable(): boolean {
   if (!getCustomerOtpSecret()) return false;
-  return isCustomerSmsConfigured() || onScreenOtpAllowed();
+  return isEmailConfigured() || onScreenOtpAllowed();
 }
 
 export function canExposeDevOtp(delivered: boolean): boolean {
