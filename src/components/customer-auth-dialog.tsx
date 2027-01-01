@@ -150,7 +150,7 @@ export function CustomerAuthDialog({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !busy) onClose();
+      if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -263,7 +263,7 @@ export function CustomerAuthDialog({
             exit={{ opacity: 0 }}
             transition={{ duration: 0.2 }}
             className="absolute inset-0 cursor-default bg-black/60 backdrop-blur-sm"
-            onClick={() => !busy && onClose()}
+            onClick={onClose}
           />
 
           <motion.div
@@ -277,7 +277,7 @@ export function CustomerAuthDialog({
             <div className="relative overflow-hidden border-b border-white/8 bg-[radial-gradient(120%_120%_at_0%_0%,rgba(255,158,67,0.22),transparent_55%),radial-gradient(100%_120%_at_100%_0%,rgba(255,90,60,0.16),transparent_55%)] px-5 pb-5 pt-5 sm:px-6">
               <button
                 type="button"
-                onClick={() => !busy && onClose()}
+                onClick={onClose}
                 aria-label="Close"
                 className="press absolute right-4 top-4 grid size-9 place-items-center rounded-full border border-white/10 bg-black/20 text-cream-400 transition-colors hover:text-cream-50"
               >

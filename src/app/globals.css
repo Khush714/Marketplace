@@ -2572,3 +2572,59 @@ html:has(.storefront-theme[data-theme="day"]) .location-picker-card [class*="tex
   color: #21865f !important;
   -webkit-text-fill-color: #21865f !important;
 }
+
+
+/* Checkout selected address â€” Day theme only. */
+html:has(.storefront-theme[data-theme="day"]) .checkout-selected-address {
+  background: #ffffff !important;
+  background-color: #ffffff !important;
+  border-color: #d5e5da !important;
+  box-shadow: 0 4px 16px rgb(23 61 45 / 0.06);
+}
+html:has(.storefront-theme[data-theme="day"]) .checkout-selected-address > div > span:first-child {
+  background: #eaf4ed !important;
+  color: #21865f !important;
+}
+html:has(.storefront-theme[data-theme="day"]) .checkout-selected-address > div > span:first-child svg {
+  color: #21865f !important;
+  stroke: #21865f !important;
+}
+html:has(.storefront-theme[data-theme="day"]) .checkout-selected-address p {
+  color: #26332d !important;
+  -webkit-text-fill-color: #26332d !important;
+}
+html:has(.storefront-theme[data-theme="day"]) .checkout-selected-address p:first-child {
+  color: #1d704e !important;
+  -webkit-text-fill-color: #1d704e !important;
+}
+html:has(.storefront-theme[data-theme="day"]) .checkout-selected-address p.flex {
+  color: #21865f !important;
+  -webkit-text-fill-color: #21865f !important;
+}
+/* Checkout GST and Apply Offer text — white in Day theme only. */
+html:has(.storefront-theme[data-theme="day"]) .checkout-summary-gst,
+html:has(.storefront-theme[data-theme="day"]) .checkout-summary-offer,
+html:has(.storefront-theme[data-theme="day"]) .checkout-summary-gst *,
+html:has(.storefront-theme[data-theme="day"]) .checkout-summary-offer * {
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+}
+
+/* Checkout Place Order — Day theme only. */
+html:has(.storefront-theme[data-theme="day"]) .checkout-place-order-bar {
+  background: #ffffff !important;
+  border-top-color: #e2e8e4 !important;
+}
+
+html:has(.storefront-theme[data-theme="day"]) .checkout-place-order-cta {
+  background: #21865f !important;
+  background-image: none !important;
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+  box-shadow: 0 5px 16px rgb(33 134 95 / 18%) !important;
+}
+
+html:has(.storefront-theme[data-theme="day"]) .checkout-place-order-cta * {
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+}

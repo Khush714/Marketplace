@@ -958,7 +958,7 @@ export default function CheckoutPage() {
   }
 
   return (
-    <div className="mx-auto max-w-5xl px-4 pb-40 pt-6 md:mx-0 md:max-w-none md:px-6 md:pb-12 md:pt-9">
+    <div className="mx-auto max-w-5xl px-4 pb-6 pt-6 md:mx-0 md:max-w-none md:px-6 md:pb-12 md:pt-9">
       <Link href="/cart" className="press inline-flex items-center gap-1.5 text-sm font-medium text-cream-400 transition-colors hover:text-cream-50">
         <ArrowLeft className="size-4" /> Back to cart
       </Link>
@@ -972,7 +972,8 @@ export default function CheckoutPage() {
           <Section title="Delivery details" Icon={MapPin}>
             <div className="space-y-2.5">
               {selectedAddress ? (
-                <div className="flex items-start gap-3 rounded-2xl border border-ember-400/45 bg-ember-400/7 p-4">
+                <div className="checkout-selected-address flex flex-col gap-3 rounded-2xl border border-ember-400/45 bg-ember-400/7 p-4">
+                  <div className="flex min-w-0 items-start gap-3">
                   <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-chili-500/18 text-chili-400">
                     {selectedAddress.label === "Work" ? (
                       <Briefcase className="size-4" />
@@ -986,7 +987,7 @@ export default function CheckoutPage() {
                     <p className="text-xs font-bold uppercase tracking-[0.12em] text-ember-300">
                       Deliver to {selectedAddress.label}
                     </p>
-                    <p className="mt-1 break-words text-[13px] leading-relaxed text-cream-200">
+                    <p className="mt-1 break-words [overflow-wrap:anywhere] text-[13px] leading-relaxed text-cream-200">
                       {addressSummary(selectedAddress)}
                     </p>
                     {selectedAddress.instructions && (
@@ -1000,7 +1001,8 @@ export default function CheckoutPage() {
                       </p>
                     )}
                   </div>
-                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 pl-[52px]">
                     <button
                       type="button"
                       onClick={() => openAddressPicker("list")}
@@ -1240,7 +1242,7 @@ export default function CheckoutPage() {
           </section>
         </div>
 
-        <aside className="order-first lg:order-none lg:sticky lg:top-24 lg:self-start">
+        <aside className="flex flex-col lg:sticky lg:top-24 lg:self-start">
           {unavailableNames.length > 0 && (
             <div role="status" className="mb-4 flex items-start gap-2.5 rounded-2xl border border-chili-500/25 bg-chili-500/8 px-4 py-3 text-sm leading-relaxed text-chili-300">
               <TriangleAlert className="mt-0.5 size-4 shrink-0" />
@@ -1249,7 +1251,7 @@ export default function CheckoutPage() {
               </span>
             </div>
           )}
-          <div className="mb-4">
+          <div className="order-2 mb-4 lg:order-none">
             <TipSchedulePicker
               tipChoice={tipChoice}
               onTipChoice={setTipChoice}
@@ -1263,6 +1265,7 @@ export default function CheckoutPage() {
               scheduleError={scheduleError}
             />
           </div>
+          <div className="order-1 mb-4 lg:order-none">
           <CheckoutSummary
             open={openSummary}
             onToggle={() => setOpenSummary((o) => !o)}
@@ -1326,6 +1329,8 @@ export default function CheckoutPage() {
               </ul>
             }
           />
+          </div>
+          <div className="order-3 lg:order-none">
           <RewardsCard
             restaurantSlug={cart.restaurantSlug}
             signedIn={accountAuth.status === "signedIn"}
@@ -1334,6 +1339,7 @@ export default function CheckoutPage() {
             appliedPoints={appliedLoyalty.points}
             appliedDiscountCents={appliedLoyalty.discountCents}
           />
+          </div>
           <PlaceOrderButton
             state={placeState}
             disabled={!canPlace || accountAuth.status === "loading"}
@@ -1351,7 +1357,7 @@ export default function CheckoutPage() {
       {/* mobile sticky place order — portalled out of the animated route wrapper */}
       {portalHost &&
         createPortal(
-          <div className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-void/85 p-4 backdrop-blur-xl lg:hidden" style={{ paddingBottom: "max(1rem, env(safe-area-inset-bottom))" }}>
+          <div className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 checkout-place-order-bar bg-void/85 p-4 backdrop-blur-xl lg:hidden" style={{ paddingBottom: "max(1rem, env(safe-area-inset-bottom))" }}>
             {(issueMessage ?? error) && (
               <p className="mb-2 text-center text-[11px] font-medium text-chili-300">{issueMessage ?? error}</p>
             )}
@@ -1768,7 +1774,7 @@ function CheckoutSummary({
           <span className="font-semibold text-cream-100 tabular-nums">{formatINR(platformFeeCents)}</span>
         </div>
         {gstCents > 0 && (
-          <div className="flex items-center justify-between rounded-xl border border-ember-400/35 bg-ember-500/15 px-3 py-2.5 ring-1 ring-ember-400/25">
+          <div className="flex items-center justify-between checkout-summary-gst rounded-xl border border-ember-400/35 bg-ember-500/15 px-3 py-2.5 ring-1 ring-ember-400/25">
             <span className="flex items-center gap-1.5 font-medium text-ember-200">
               <ReceiptText className="size-3.5" />
               GST{gstRateBps ? ` (${(gstRateBps / 100).toFixed(gstRateBps % 100 === 0 ? 0 : 2)}%)` : ""}
@@ -1815,7 +1821,7 @@ function CheckoutSummary({
         </div>
       )}
       {offerAvailable && !promoCode && (
-        <label className="press mt-4 flex cursor-pointer items-start gap-2.5 rounded-xl border border-ember-400/25 bg-ember-500/8 px-3 py-2.5">
+        <label className="checkout-summary-offer press mt-4 flex cursor-pointer items-start gap-2.5 rounded-xl border border-ember-400/25 bg-ember-500/8 px-3 py-2.5">
           <input
             type="checkbox"
             checked={applyOffer}
@@ -1872,7 +1878,7 @@ function PlaceOrderButton({
       disabled={disabled || state === "loading" || state === "success" || busy}
       onClick={onClick}
       className={cn(
-        "flex w-full items-center justify-center gap-2 rounded-2xl px-4 py-4 text-[15px] font-bold transition-all duration-200 press",
+        "checkout-place-order-cta flex w-full items-center justify-center gap-2 rounded-2xl px-4 py-4 text-[15px] font-bold transition-all duration-200 press",
         state === "success"
           ? "bg-mint-500 text-emerald-950"
           : state === "error"

@@ -23,12 +23,19 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { status } = useCustomerAccount();
   const [showLaunchSplash, setShowLaunchSplash] = useState(true);
+  const [authDismissed, setAuthDismissed] = useState(false);
 
   useEffect(() => {
     if (pathname === "/ops" || pathname.startsWith("/ops/")) return;
     const timer = window.setTimeout(() => setShowLaunchSplash(false), 1600);
     return () => window.clearTimeout(timer);
   }, [pathname]);
+
+  useEffect(() => {
+    if (status === "signedOut") return;
+    // Reset after sign-in so a later logout can show the prompt again.
+    setAuthDismissed(false);
+  }, [status]);
 
   // The privileged Ops console keeps its own full-screen shell.
   if (pathname === "/ops" || pathname.startsWith("/ops/")) return <>{children}</>;
@@ -47,7 +54,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <BottomNav />
       <CartConflictDialog />
       <SiteFooter />
-      <CustomerAuthDialog open={status === "signedOut"} onClose={() => {}} title="Welcome to TUMPT" message="Sign in once to enjoy your TUMPT experience. You will stay signed in on this device until you log out." />
+      <CustomerAuthDialog open={status === "signedOut" && !authDismissed} onClose={() => setAuthDismissed(true)} title="Welcome to TUMPT" message="Sign in once to enjoy your TUMPT experience. You will stay signed in on this device until you log out." />
       </div>
     </ThemeProvider>
   );
