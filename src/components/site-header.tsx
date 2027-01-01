@@ -14,7 +14,6 @@ import { addressSummary } from "@/lib/delivery-address";
 import { useProfileIdentity } from "@/lib/profile";
 import { avatarEmojiFor } from "@/lib/customer-avatar";
 import { cn } from "@/lib/domain";
-import { ReferralHeaderButton } from "@/components/referral-ui";
 import { StorefrontThemeToggle } from "@/components/storefront-theme";
 
 function SearchTrigger({ className }: { className?: string }) {
@@ -90,7 +89,6 @@ export function SiteHeader() {
           </button>
           <div className="flex items-center gap-1.5">
             <StorefrontThemeToggle />
-            <ReferralHeaderButton />
             <NotificationBell />
             {itemCount > 0 && <HeaderCart itemCount={itemCount} bump={bump} />}
           </div>
@@ -128,7 +126,6 @@ export function SiteHeader() {
             <ReceiptText className="size-[18px] text-ember-300" />
             Orders
           </Link>
-          <ReferralHeaderButton labelled />
           <NotificationBell />
           {itemCount > 0 && <HeaderCart itemCount={itemCount} bump={bump} labelled />}
           <Link
