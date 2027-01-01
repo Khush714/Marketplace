@@ -4,6 +4,9 @@ import { guardRead } from "@/lib/abuse";
 import {
   clearAccountSessionCookies,
   cookieShouldBeSecure,
+  readAccountSessionToken,
+  readAccountCsrfCookie,
+  setAccountSessionCookies,
   requireAccountSession,
 } from "@/lib/security/customer-account-session";
 import { getAccountById } from "@/db/customer-accounts";
@@ -39,10 +42,20 @@ export async function GET(req: NextRequest) {
     sessionExpiresAt: (auth.renewedExpiresAt ?? auth.session.session.expiresAt).toISOString(),
   });
 
-  // If renewed, caller needs fresh cookies? session tokens didn't change, only
-  // expiry was extended in DB; cookie Max-Age should reflect new expiry. We don't
-  // have the raw tokens here (by design), so we cannot re-set session cookies.
-  // The DB expiry is the source of truth for liveness; browser cookie Max-Age is
+  if (auth.renewedExpiresAt) {
+    const sessionToken = readAccountSessionToken(req);
+    const csrfToken = readAccountCsrfCookie(req);
+
+    if (sessionToken && csrfToken) {
+      setAccountSessionCookies(
+        res,
+        { sessionToken, csrfToken, expiresAt: auth.renewedExpiresAt },
+        cookieShouldBeSecure(req),
+      );
+    }
+  }
+
+  return res;
   // a convenience bound. For now, reads that renew extend server-side lifetime;
   // full cookie refresh can be handled on explicit re-auth flows if needed.
   return res;

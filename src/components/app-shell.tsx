@@ -14,11 +14,14 @@ import { useCart } from "@/lib/cart";
 import { useConsent } from "@/lib/consent";
 import { LEGAL_ROUTES } from "@/lib/site-legal";
 import { ThemeProvider } from "@/components/storefront-theme";
+import { CustomerAuthDialog } from "@/components/customer-auth-dialog";
+import { useCustomerAccount } from "@/lib/customer-account";
 
 const CART_BAR_HIDDEN = ["/cart", "/checkout"];
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const { status } = useCustomerAccount();
   const [showLaunchSplash, setShowLaunchSplash] = useState(true);
 
   useEffect(() => {
@@ -29,7 +32,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   // The privileged Ops console keeps its own full-screen shell.
   if (pathname === "/ops" || pathname.startsWith("/ops/")) return <>{children}</>;
-  if (showLaunchSplash) return <TumptSplash />;
+  if (showLaunchSplash || status === "loading") return <TumptSplash />;
 
   const hideCartBar = CART_BAR_HIDDEN.includes(pathname) || pathname.startsWith("/order/");
   return (
@@ -44,6 +47,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <BottomNav />
       <CartConflictDialog />
       <SiteFooter />
+      <CustomerAuthDialog open={status === "signedOut"} onClose={() => {}} title="Welcome to TUMPT" message="Sign in once to enjoy your TUMPT experience. You will stay signed in on this device until you log out." />
       </div>
     </ThemeProvider>
   );
