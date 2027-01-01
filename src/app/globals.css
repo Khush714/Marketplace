@@ -2500,3 +2500,8 @@ body:has(.storefront-theme[data-theme="day"]) {
   color: #ffffff !important;
   -webkit-text-fill-color: #ffffff !important;
 }
+/* Trending badge: keep text white in Day theme. */
+.storefront-theme[data-theme="day"] .trending-badge {
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+}

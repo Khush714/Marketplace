@@ -43,7 +43,7 @@ export function PopularDishCard({
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-1.5">
           <VegDot veg={dish.isVeg} />
-          <span className="flex items-center gap-1 rounded-full bg-ember-400/12 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-ember-300">
+          <span className="flex items-center gap-1 trending-badge rounded-full bg-ember-400/12 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-ember-300">
             <Flame className="size-2.5" /> Trending
           </span>
         </span>
