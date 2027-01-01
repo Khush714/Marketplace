@@ -2530,3 +2530,45 @@ html:has(.storefront-theme[data-theme="day"]) .customer-toast-sub {
   color: #607568 !important;
   -webkit-text-fill-color: #607568 !important;
 }
+/* Delivery location picker — Day theme only. */
+html:has(.storefront-theme[data-theme="day"]) .location-picker-card {
+  background: #ffffff !important;
+  background-color: #ffffff !important;
+  background-image: none !important;
+  color: #173d2d !important;
+  border: 1px solid rgb(36 134 95 / 0.18) !important;
+  box-shadow: 0 18px 55px rgb(23 61 45 / 0.18) !important;
+}
+
+html:has(.storefront-theme[data-theme="day"]) .location-picker-card [class*="text-cream-"] {
+  color: #526b5d !important;
+  -webkit-text-fill-color: #526b5d !important;
+}
+
+html:has(.storefront-theme[data-theme="day"]) .location-picker-card h2 {
+  color: #173d2d !important;
+  -webkit-text-fill-color: #173d2d !important;
+}
+
+html:has(.storefront-theme[data-theme="day"]) .location-picker-card [class*="border-white"] {
+  border-color: rgb(36 134 95 / 0.18) !important;
+}
+
+html:has(.storefront-theme[data-theme="day"]) .location-picker-card [class*="bg-white"] {
+  background-color: #f2f7f3 !important;
+}
+
+html:has(.storefront-theme[data-theme="day"]) .location-picker-card button:hover {
+  background-color: #eaf4ed !important;
+}
+
+html:has(.storefront-theme[data-theme="day"]) .location-picker-card [aria-pressed="true"] {
+  background-color: #e5f3e9 !important;
+  box-shadow: inset 0 0 0 1px rgb(36 134 95 / 0.22);
+}
+
+html:has(.storefront-theme[data-theme="day"]) .location-picker-card [class*="text-chili-"],
+html:has(.storefront-theme[data-theme="day"]) .location-picker-card [class*="text-mint-"] {
+  color: #21865f !important;
+  -webkit-text-fill-color: #21865f !important;
+}

@@ -20,7 +20,7 @@ export function LocationPicker() {
         className="animate-overlay-in absolute inset-0 cursor-default bg-black/60 backdrop-blur-sm"
       />
       <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end sm:inset-0 sm:items-center sm:justify-center sm:p-4">
-        <div className="glass-strong animate-sheet-up pointer-events-auto max-h-[85dvh] w-full max-w-md overflow-y-auto rounded-t-[28px] px-5 pb-8 pt-3 sm:animate-pop-in sm:rounded-3xl">
+        <div className="location-picker-card glass-strong animate-sheet-up pointer-events-auto max-h-[85dvh] w-full max-w-md overflow-y-auto rounded-t-[28px] px-5 pb-8 pt-3 sm:animate-pop-in sm:rounded-3xl">
         {/* drag handle */}
         <div className="mx-auto my-2 h-1.5 w-12 rounded-full bg-white/25" />
 
